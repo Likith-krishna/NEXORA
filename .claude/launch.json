@@ -1,0 +1,12 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "nexora-web",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["frontend/server.mjs"],
+      "port": 5173,
+      "url": "http://localhost:5173"
+    }
+  ]
+}

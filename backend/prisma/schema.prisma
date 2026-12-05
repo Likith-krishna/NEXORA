@@ -1,0 +1,835 @@
+// NEXORA — Prisma schema
+//
+// Connection settings live in ../prisma.config.ts (Prisma 7+), which reads
+// DATABASE_URL from the environment.
+//
+// Monetary amounts are Decimal(38, 18) and are exchanged with clients as
+// strings to avoid floating-point loss. Wallet addresses are stored
+// lower-cased. CHECK constraints that Prisma cannot express are added in the
+// migration SQL (see prisma/migrations).
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ─── Enums ──────────────────────────────────────────────────────────────────
+
+enum UserRole {
+  USER
+  ADMIN
+}
+
+enum ProjectStatus {
+  ACTIVE
+  ARCHIVED
+}
+
+enum Ecosystem {
+  NPM
+  PYPI
+  MAVEN
+  CARGO
+  GO
+  RUBYGEMS
+  NUGET
+  OTHER
+}
+
+enum MaintainerRole {
+  OWNER
+  MAINTAINER
+}
+
+enum DependencyType {
+  RUNTIME
+  DEVELOPMENT
+  PEER
+  BUILD
+}
+
+enum EventType {
+  RELEASE
+  BREAKING_CHANGE
+  SECURITY_ADVISORY
+  DEPRECATION
+  /// The upstream project's maintainers have stopped maintaining it.
+  MAINTAINER_ABANDONMENT
+  /// Emitted by the Chain Reaction Engine when a downstream migration has a
+  /// confirmed execution; lets that project's own dependents react.
+  MIGRATION_COMPLETED
+}
+
+enum Severity {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum EventSource {
+  /// Registered by a maintainer, who vouches for it. Never verified.
+  MANUAL
+  /// From GitHub: a signed webhook delivery or a GitHub URL; VERIFIED only
+  /// once the GitHub API confirms it.
+  GITHUB
+  CHAIN_REACTION
+  /// A demonstration event that did not happen. Never verified and never
+  /// triggers an on-chain settlement automatically.
+  SIMULATED
+}
+
+/// Result of looking the repository up with the GitHub API.
+enum RepositoryCheckStatus {
+  NOT_CHECKED
+  /// GitHub returned it: it exists and NEXORA can read it.
+  FOUND
+  /// GitHub answered 404: it does not exist, or it is private and NEXORA's
+  /// credentials cannot see it (GitHub does not say which).
+  NOT_FOUND
+  /// Network failure, rate limit or GitHub error: not known yet.
+  UNAVAILABLE
+}
+
+enum OwnershipStatus {
+  UNVERIFIED
+  VERIFIED
+}
+
+enum OwnershipMethod {
+  /// A delivery signed with the project's webhook secret arrived from the
+  /// repository: someone with admin rights on it installed the webhook.
+  SIGNED_WEBHOOK
+  /// The default branch holds .nexora-verify with this project's challenge:
+  /// someone with write access committed it.
+  REPOSITORY_FILE
+}
+
+enum WebhookDeliveryStatus {
+  /// Turned into an event (new or already known).
+  PROCESSED
+  /// Authentic, but not an event NEXORA acts on (e.g. a draft release).
+  IGNORED
+  /// Authentic, but processing failed; a redelivery retries it.
+  FAILED
+}
+
+enum EventStatus {
+  RECEIVED
+  PROCESSING
+  PROCESSED
+  FAILED
+}
+
+enum CommitmentStatus {
+  DRAFT
+  ACTIVE
+  TRIGGERED
+  MIGRATION_SUBMITTED
+  APPROVED
+  EXECUTING
+  EXECUTED
+  EXPIRED
+  CANCELLED
+}
+
+enum CommitmentActionType {
+  /// Pay the downstream project for completing the migration.
+  FUND_MIGRATION
+}
+
+enum FundingStatus {
+  UNFUNDED
+  PARTIALLY_FUNDED
+  FUNDED
+  RELEASED
+  REFUNDED
+}
+
+/// Milestone lifecycle (mirrors CommitmentRegistry.MilestoneStatus).
+/// PENDING until the commitment triggers, then OPEN until its own deadline;
+/// RELEASED (paid, confirmed on-chain) and EXPIRED are terminal.
+enum MilestoneStatus {
+  PENDING
+  OPEN
+  RELEASED
+  EXPIRED
+}
+
+enum EscrowRecordType {
+  DEPOSIT
+  RELEASE
+  REFUND
+}
+
+enum EscrowRecordStatus {
+  PENDING_CONFIRMATION
+  CONFIRMED
+  FAILED
+}
+
+enum PrReviewStatus {
+  PENDING_REVIEW
+  CHANGES_REQUESTED
+  APPROVED
+  REJECTED
+}
+
+enum PrMetadataStatus {
+  NOT_FETCHED
+  FETCHED
+  UNAVAILABLE
+}
+
+enum ApprovalDecision {
+  APPROVE
+  REQUEST_CHANGES
+  REJECT
+}
+
+enum ExecutionStatus {
+  /// Approved off-chain, awaiting on-chain settlement.
+  PENDING
+  SUBMITTED
+  CONFIRMED
+  FAILED
+}
+
+/// Whether an event's facts were checked against their source before it may
+/// move funds on-chain. MANUAL events stay UNVERIFIED and never trigger the
+/// event oracle; GITHUB events are checked against the GitHub API;
+/// CHAIN_REACTION events derive from an execution confirmed on-chain.
+enum EventVerificationStatus {
+  UNVERIFIED
+  VERIFIED
+  FAILED
+}
+
+/// CommitmentRegistry.Status as last observed in a final block.
+enum OnchainCommitmentStatus {
+  REGISTERED
+  ACTIVE
+  TRIGGERED
+  EXECUTED
+  CANCELLED
+  EXPIRED
+}
+
+enum ProcessedLogOutcome {
+  /// The log changed (or confirmed) database state.
+  APPLIED
+  /// Valid but nothing to do (informational event, already reconciled).
+  IGNORED
+  /// Failed verification (unknown commitment, mismatching terms, …).
+  REJECTED
+}
+
+enum ChainTransactionKind {
+  TRIGGER
+  TRIGGER_BY_PARENT
+  RELEASE
+  FAUCET
+  /// Permissionless CommitmentRegistry.expireMilestone for a lapsed milestone.
+  EXPIRE_MILESTONE
+}
+
+enum ChainTransactionStatus {
+  /// Recorded; not broadcast yet.
+  PENDING
+  /// Broadcast; waiting for a final receipt.
+  SUBMITTED
+  CONFIRMED
+  FAILED
+}
+
+enum NotificationType {
+  EVENT_AFFECTS_PROJECT
+  COMMITMENT_TRIGGERED
+  MIGRATION_SUBMITTED
+  MIGRATION_REVIEWED
+  COMMITMENT_APPROVED
+  EXECUTION_UPDATED
+  MAINTAINER_ADDED
+}
+
+// ─── Identity ───────────────────────────────────────────────────────────────
+
+model User {
+  id             String    @id @default(uuid()) @db.Uuid
+  walletAddress  String    @unique @db.VarChar(42)
+  displayName    String?   @db.VarChar(80)
+  githubUsername String?   @unique @db.VarChar(39)
+  email          String?   @unique @db.VarChar(254)
+  role           UserRole  @default(USER)
+  lastLoginAt    DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  ownedProjects       Project[]          @relation("ProjectOwner")
+  maintainerships     Maintainer[]       @relation("MaintainerUser")
+  maintainersAdded    Maintainer[]       @relation("MaintainerAddedBy")
+  dependenciesCreated Dependency[]
+  commitmentsCreated  Commitment[]
+  escrowRecords       EscrowRecord[]
+  releaseSignatures   ReleaseSignature[]
+  chainTransactions   ChainTransaction[]
+  eventsRegistered    Event[]
+  migrationsSubmitted MigrationPR[]
+  approvals           Approval[]
+  executionsTriggered Execution[]
+  notifications       Notification[]
+  auditLogs           AuditLog[]
+}
+
+/// One-time challenge for wallet sign-in (EIP-191 personal_sign).
+model AuthNonce {
+  id            String    @id @default(uuid()) @db.Uuid
+  walletAddress String    @db.VarChar(42)
+  nonce         String    @unique @db.VarChar(64)
+  message       String
+  expiresAt     DateTime
+  usedAt        DateTime?
+  createdAt     DateTime  @default(now())
+
+  @@index([walletAddress, createdAt])
+}
+
+// ─── Projects & dependency graph ────────────────────────────────────────────
+
+model Project {
+  id             String        @id @default(uuid()) @db.Uuid
+  name           String        @db.VarChar(100)
+  description    String?       @db.VarChar(1000)
+  /// Normalised, lower-cased "owner/repo"; unique across the registry.
+  githubFullName String        @unique @db.VarChar(140)
+  githubOwner    String        @db.VarChar(39)
+  githubRepo     String        @db.VarChar(100)
+  repositoryUrl  String        @db.VarChar(300)
+  ecosystem      Ecosystem     @default(OTHER)
+  packageName    String?       @db.VarChar(214)
+  homepageUrl    String?       @db.VarChar(300)
+  payoutAddress  String?       @db.VarChar(42)
+  status         ProjectStatus @default(ACTIVE)
+
+  /// What the GitHub API said about the repository (see RepositoryCheckStatus).
+  repositoryStatus     RepositoryCheckStatus @default(NOT_CHECKED)
+  /// GitHub's numeric repository id: survives renames, identifies webhooks.
+  githubRepoId         BigInt?               @unique
+  repositoryPrivate    Boolean?
+  repositoryArchived   Boolean?
+  defaultBranch        String?               @db.VarChar(255)
+  repositoryCheckedAt  DateTime?
+  repositoryDetail     String?               @db.VarChar(500)
+  /// Whether someone in this project proved control of the repository.
+  ownershipStatus      OwnershipStatus       @default(UNVERIFIED)
+  ownershipMethod      OwnershipMethod?
+  ownershipVerifiedAt  DateTime?
+  ownershipDetail      String?               @db.VarChar(500)
+  /// Generation of the project's GitHub webhook secret (derived from the
+  /// server's master secret); rotating it invalidates the previous one.
+  webhookSecretVersion Int                   @default(1)
+  ownerId              String                @db.Uuid
+  createdAt            DateTime              @default(now())
+  updatedAt            DateTime              @updatedAt
+
+  owner                User              @relation("ProjectOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  maintainers          Maintainer[]
+  upstreamDependencies Dependency[]      @relation("DownstreamProject")
+  dependents           Dependency[]      @relation("UpstreamProject")
+  webhookDeliveries    WebhookDelivery[]
+  sponsoredCommitments Commitment[]      @relation("CommitmentSponsor")
+  upstreamCommitments  Commitment[]      @relation("CommitmentUpstream")
+  incomingCommitments  Commitment[]      @relation("CommitmentDownstream")
+  events               Event[]
+  migrations           MigrationPR[]
+  approvals            Approval[]
+
+  @@unique([ecosystem, packageName])
+  @@index([ownerId])
+  @@index([status])
+}
+
+model Maintainer {
+  id        String         @id @default(uuid()) @db.Uuid
+  projectId String         @db.Uuid
+  userId    String         @db.Uuid
+  role      MaintainerRole @default(MAINTAINER)
+  addedById String?        @db.Uuid
+  createdAt DateTime       @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user    User    @relation("MaintainerUser", fields: [userId], references: [id], onDelete: Cascade)
+  addedBy User?   @relation("MaintainerAddedBy", fields: [addedById], references: [id], onDelete: SetNull)
+
+  @@unique([projectId, userId])
+  @@index([userId])
+}
+
+/// Directed edge: `downstream` depends on `upstream`.
+model Dependency {
+  id                  String         @id @default(uuid()) @db.Uuid
+  upstreamProjectId   String         @db.Uuid
+  downstreamProjectId String         @db.Uuid
+  versionRange        String?        @db.VarChar(100)
+  dependencyType      DependencyType @default(RUNTIME)
+  createdById         String         @db.Uuid
+  createdAt           DateTime       @default(now())
+
+  upstreamProject   Project      @relation("UpstreamProject", fields: [upstreamProjectId], references: [id], onDelete: Cascade)
+  downstreamProject Project      @relation("DownstreamProject", fields: [downstreamProjectId], references: [id], onDelete: Cascade)
+  createdBy         User         @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  commitments       Commitment[]
+
+  @@unique([upstreamProjectId, downstreamProjectId])
+  @@index([downstreamProjectId])
+}
+
+// ─── Commitments (WHEN / IF / THEN) ─────────────────────────────────────────
+
+model Commitment {
+  id                  String           @id @default(uuid()) @db.Uuid
+  title               String           @db.VarChar(140)
+  description         String?          @db.VarChar(2000)
+  sponsorProjectId    String           @db.Uuid
+  upstreamProjectId   String           @db.Uuid
+  downstreamProjectId String           @db.Uuid
+  dependencyId        String           @db.Uuid
+  createdById         String           @db.Uuid
+  status              CommitmentStatus @default(DRAFT)
+
+  // WHEN — the upstream event that triggers the commitment
+  triggerEventType EventType
+
+  // IF — conditions evaluated against the event and the migration
+  minSeverity             Severity?
+  requireMajorVersionBump Boolean   @default(false)
+  requiredApprovals       Int       @default(1)
+  deadlineDays            Int
+  /// IF the escrow must be fully funded (confirmed on-chain) to trigger.
+  requireFullFunding      Boolean   @default(false)
+
+  // THEN — the economic action
+  actionType       CommitmentActionType @default(FUND_MIGRATION)
+  amount           Decimal              @db.Decimal(38, 18)
+  tokenSymbol      String               @db.VarChar(16)
+  tokenAddress     String?              @db.VarChar(42)
+  recipientAddress String?              @db.VarChar(42)
+
+  fundingStatus FundingStatus @default(UNFUNDED)
+  fundedAmount  Decimal       @default(0) @db.Decimal(38, 18)
+
+  // ON-CHAIN LINK — set only by the chain listener after the registration's
+  // terms were verified against this record (docs/blockchain-integration.md).
+  onchainChainId          Int?
+  /// CommitmentRegistry id (sequential uint256 from 1).
+  onchainId               BigInt?
+  onchainOwner            String?                  @db.VarChar(42)
+  onchainStatus           OnchainCommitmentStatus?
+  /// Registered approver wallets (lower-cased); signatures must come from these.
+  onchainApprovers        String[]                 @default([]) @db.VarChar(42)
+  /// Registered amount in token base units (decimal string).
+  onchainAmount           String?                  @db.VarChar(78)
+  onchainParentId         BigInt?
+  onchainRegisteredTxHash String?                  @db.VarChar(66)
+  onchainLinkedAt         DateTime?
+  /// Registry `expiresAt`: end of the on-chain settlement window.
+  settlementExpiresAt     DateTime?
+  /// Registry `parentMilestone`: 0 = trigger on the parent's full execution,
+  /// k = trigger once the parent's milestone k-1 is released.
+  onchainParentMilestone  Int?
+
+  triggeredByEventId String?   @db.Uuid
+  activatedAt        DateTime?
+  triggeredAt        DateTime?
+  deadlineAt         DateTime?
+  approvedAt         DateTime?
+  executedAt         DateTime?
+  cancelledAt        DateTime?
+  expiredAt          DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  sponsorProject    Project            @relation("CommitmentSponsor", fields: [sponsorProjectId], references: [id], onDelete: Restrict)
+  upstreamProject   Project            @relation("CommitmentUpstream", fields: [upstreamProjectId], references: [id], onDelete: Restrict)
+  downstreamProject Project            @relation("CommitmentDownstream", fields: [downstreamProjectId], references: [id], onDelete: Restrict)
+  dependency        Dependency         @relation(fields: [dependencyId], references: [id], onDelete: Restrict)
+  createdBy         User               @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  triggeredByEvent  Event?             @relation("CommitmentTrigger", fields: [triggeredByEventId], references: [id], onDelete: SetNull)
+  escrowRecords     EscrowRecord[]
+  migrations        MigrationPR[]
+  executions        Execution[]
+  chainTransactions ChainTransaction[]
+  releaseSignatures ReleaseSignature[]
+  milestones        Milestone[]
+
+  @@unique([onchainChainId, onchainId])
+  @@index([upstreamProjectId, status, triggerEventType])
+  @@index([downstreamProjectId, status])
+  @@index([sponsorProjectId])
+  @@index([status, deadlineAt])
+}
+
+/// A payable part of a commitment. Every commitment has at least one; a
+/// commitment created without milestones has exactly one, holding its whole
+/// amount, deadline and approval threshold. Released and refunded amounts are
+/// derived from confirmed EscrowRecords, never stored here.
+model Milestone {
+  id                String          @id @default(uuid()) @db.Uuid
+  commitmentId      String          @db.Uuid
+  /// 0-based; the on-chain milestone index.
+  index             Int
+  title             String          @db.VarChar(140)
+  amount            Decimal         @db.Decimal(38, 18)
+  deadlineDays      Int
+  requiredApprovals Int
+  status            MilestoneStatus @default(PENDING)
+  /// Opened at: trigger time + deadlineDays (aligned to the registry once on-chain).
+  deadlineAt        DateTime?
+  /// Migration reference the registry recorded for the release.
+  executionRef      String?         @db.VarChar(66)
+  releasedAt        DateTime?
+  expiredAt         DateTime?
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  commitment Commitment @relation(fields: [commitmentId], references: [id], onDelete: Cascade)
+
+  @@unique([commitmentId, index])
+  @@index([status, deadlineAt])
+}
+
+model EscrowRecord {
+  id             String             @id @default(uuid()) @db.Uuid
+  commitmentId   String             @db.Uuid
+  type           EscrowRecordType
+  status         EscrowRecordStatus @default(PENDING_CONFIRMATION)
+  amount         Decimal            @db.Decimal(38, 18)
+  tokenSymbol    String             @db.VarChar(16)
+  tokenAddress   String?            @db.VarChar(42)
+  fromAddress    String?            @db.VarChar(42)
+  toAddress      String?            @db.VarChar(42)
+  chainId        Int
+  txHash         String?            @db.VarChar(66)
+  /// Log index of the confirming chain event; null until confirmed on-chain.
+  /// API-recorded deposits are unique per txHash (partial index in SQL).
+  logIndex       Int?
+  blockNumber    BigInt?
+  /// Milestone a RELEASE or REFUND belongs to (null: deposits, cancellations).
+  milestoneIndex Int?
+  recordedById   String?            @db.Uuid
+  confirmedAt    DateTime?
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+
+  commitment Commitment @relation(fields: [commitmentId], references: [id], onDelete: Restrict)
+  recordedBy User?      @relation(fields: [recordedById], references: [id], onDelete: SetNull)
+
+  @@unique([txHash, logIndex])
+  @@index([commitmentId, status])
+}
+
+// ─── Events ─────────────────────────────────────────────────────────────────
+
+model Event {
+  id                 String                  @id @default(uuid()) @db.Uuid
+  projectId          String                  @db.Uuid
+  type               EventType
+  severity           Severity
+  source             EventSource             @default(MANUAL)
+  status             EventStatus             @default(RECEIVED)
+  title              String                  @db.VarChar(200)
+  description        String?                 @db.VarChar(5000)
+  version            String?                 @db.VarChar(64)
+  previousVersion    String?                 @db.VarChar(64)
+  sourceUrl          String?                 @db.VarChar(500)
+  externalId         String?                 @db.VarChar(200)
+  /// Security advisories: the vulnerable version range, e.g. "<1.9.1".
+  affectedRange      String?                 @db.VarChar(200)
+  /// sha256 of the event identity; unique to reject duplicates.
+  fingerprint        String                  @unique @db.VarChar(64)
+  registeredById     String?                 @db.Uuid
+  /// Set for MIGRATION_COMPLETED events emitted by the Chain Reaction Engine.
+  sourceExecutionId  String?                 @db.Uuid
+  occurredAt         DateTime                @default(now())
+  processedAt        DateTime?
+  processingError    String?
+  /// Result of processing: affected projects and triggered commitments.
+  impactSummary      Json?
+  verificationStatus EventVerificationStatus @default(UNVERIFIED)
+  verifiedAt         DateTime?
+  verificationDetail String?                 @db.VarChar(500)
+  createdAt          DateTime                @default(now())
+
+  project              Project           @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  registeredBy         User?             @relation(fields: [registeredById], references: [id], onDelete: SetNull)
+  sourceExecution      Execution?        @relation(fields: [sourceExecutionId], references: [id], onDelete: SetNull)
+  triggeredCommitments Commitment[]      @relation("CommitmentTrigger")
+  webhookDeliveries    WebhookDelivery[]
+
+  @@index([projectId, type])
+  @@index([status])
+  @@index([occurredAt])
+}
+
+/// One authenticated GitHub webhook delivery (signature verified). Keyed by
+/// GitHub's delivery id so retries and replays are recognised; unsigned or
+/// mis-signed requests are rejected and never stored.
+model WebhookDelivery {
+  id                 String                @id @default(uuid()) @db.Uuid
+  /// X-GitHub-Delivery header.
+  deliveryId         String                @unique @db.VarChar(100)
+  /// X-GitHub-Event header, e.g. "release".
+  eventName          String                @db.VarChar(50)
+  action             String?               @db.VarChar(50)
+  projectId          String                @db.Uuid
+  repositoryFullName String                @db.VarChar(200)
+  repositoryId       BigInt?
+  status             WebhookDeliveryStatus
+  detail             String?               @db.VarChar(500)
+  /// sha256 of the raw body, to tell a replay from a changed redelivery.
+  payloadSha256      String                @db.VarChar(64)
+  eventId            String?               @db.Uuid
+  attempts           Int                   @default(1)
+  receivedAt         DateTime              @default(now())
+  updatedAt          DateTime              @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  event   Event?  @relation(fields: [eventId], references: [id], onDelete: SetNull)
+
+  @@index([projectId, receivedAt])
+}
+
+// ─── Migration evidence ─────────────────────────────────────────────────────
+
+model MigrationPR {
+  id                 String           @id @default(uuid()) @db.Uuid
+  commitmentId       String           @db.Uuid
+  projectId          String           @db.Uuid
+  submittedById      String           @db.Uuid
+  prUrl              String           @db.VarChar(300)
+  repositoryFullName String           @db.VarChar(140)
+  prNumber           Int
+  /// The milestone this migration completes.
+  milestoneIndex     Int              @default(0)
+  title              String?          @db.VarChar(300)
+  notes              String?          @db.VarChar(2000)
+  reviewStatus       PrReviewStatus   @default(PENDING_REVIEW)
+  metadataStatus     PrMetadataStatus @default(NOT_FETCHED)
+  prState            String?          @db.VarChar(20)
+  merged             Boolean?
+  mergedAt           DateTime?
+  headSha            String?          @db.VarChar(64)
+  githubAuthor       String?          @db.VarChar(39)
+  metadata           Json?
+  metadataFetchedAt  DateTime?
+  metadataError      String?          @db.VarChar(500)
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+
+  commitment        Commitment         @relation(fields: [commitmentId], references: [id], onDelete: Restrict)
+  project           Project            @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  submittedBy       User               @relation(fields: [submittedById], references: [id], onDelete: Restrict)
+  approvals         Approval[]
+  executions        Execution[]
+  releaseSignatures ReleaseSignature[]
+
+  @@unique([commitmentId, prUrl])
+  @@index([projectId])
+  @@index([reviewStatus])
+}
+
+model Approval {
+  id                String           @id @default(uuid()) @db.Uuid
+  migrationPrId     String           @db.Uuid
+  approverId        String           @db.Uuid
+  /// The project whose maintainership authorised this reviewer.
+  approverProjectId String           @db.Uuid
+  decision          ApprovalDecision
+  comment           String?          @db.VarChar(2000)
+  createdAt         DateTime         @default(now())
+
+  migrationPr     MigrationPR @relation(fields: [migrationPrId], references: [id], onDelete: Cascade)
+  approver        User        @relation(fields: [approverId], references: [id], onDelete: Restrict)
+  approverProject Project     @relation(fields: [approverProjectId], references: [id], onDelete: Restrict)
+
+  @@unique([migrationPrId, approverId])
+  @@index([approverId])
+}
+
+// ─── Execution & notifications ──────────────────────────────────────────────
+
+model Execution {
+  id               String          @id @default(uuid()) @db.Uuid
+  commitmentId     String          @db.Uuid
+  migrationPrId    String?         @db.Uuid
+  /// The milestone this execution pays.
+  milestoneIndex   Int             @default(0)
+  status           ExecutionStatus @default(PENDING)
+  amount           Decimal         @db.Decimal(38, 18)
+  tokenSymbol      String          @db.VarChar(16)
+  recipientAddress String?         @db.VarChar(42)
+  chainId          Int
+  /// One transaction may settle several commitments, so not unique.
+  txHash           String?         @db.VarChar(66)
+  blockNumber      BigInt?
+  failureReason    String?         @db.VarChar(500)
+  triggeredById    String?         @db.Uuid
+  submittedAt      DateTime?
+  confirmedAt      DateTime?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  commitment        Commitment         @relation(fields: [commitmentId], references: [id], onDelete: Restrict)
+  migrationPr       MigrationPR?       @relation(fields: [migrationPrId], references: [id], onDelete: SetNull)
+  triggeredBy       User?              @relation(fields: [triggeredById], references: [id], onDelete: SetNull)
+  reactionEvents    Event[]
+  chainTransactions ChainTransaction[]
+
+  @@index([commitmentId])
+  @@index([status])
+  @@index([txHash])
+}
+
+model Notification {
+  id         String           @id @default(uuid()) @db.Uuid
+  userId     String           @db.Uuid
+  type       NotificationType
+  title      String           @db.VarChar(200)
+  body       String           @db.VarChar(1000)
+  entityType String?          @db.VarChar(40)
+  entityId   String?          @db.Uuid
+  readAt     DateTime?
+  createdAt  DateTime         @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt, createdAt])
+}
+
+/// Append-only audit trail of state-changing actions.
+model AuditLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  actorId    String?  @db.Uuid
+  action     String   @db.VarChar(80)
+  entityType String   @db.VarChar(40)
+  entityId   String   @db.Uuid
+  metadata   Json?
+  createdAt  DateTime @default(now())
+
+  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId, createdAt])
+  @@index([actorId])
+}
+
+// ─── Blockchain integration ─────────────────────────────────────────────────
+
+/// Contract addresses the backend verified (chain id, bytecode, bindings)
+/// before reading or sending anything.
+model ContractDeployment {
+  id         String   @id @default(uuid()) @db.Uuid
+  chainId    Int
+  /// "CommitmentRegistry" | "EscrowManager" | "MockERC20"
+  name       String   @db.VarChar(40)
+  address    String   @db.VarChar(42)
+  /// First block the listener scans (CHAIN_START_BLOCK).
+  startBlock BigInt
+  /// keccak256 of the runtime bytecode seen at verification time.
+  codeHash   String   @db.VarChar(66)
+  verifiedAt DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@unique([chainId, name])
+}
+
+/// Every contract log the listener has handled, once. The unique key is what
+/// makes log processing idempotent.
+model ProcessedLog {
+  id           String              @id @default(uuid()) @db.Uuid
+  chainId      Int
+  txHash       String              @db.VarChar(66)
+  logIndex     Int
+  blockNumber  BigInt
+  blockHash    String              @db.VarChar(66)
+  address      String              @db.VarChar(42)
+  eventName    String              @db.VarChar(60)
+  outcome      ProcessedLogOutcome
+  detail       String?             @db.VarChar(1000)
+  commitmentId String?             @db.Uuid
+  processedAt  DateTime            @default(now())
+
+  @@unique([chainId, txHash, logIndex])
+  @@index([commitmentId])
+  @@index([outcome, processedAt])
+}
+
+/// Listener cursor: highest block whose logs are fully processed.
+model ChainSyncState {
+  /// e.g. "logs:80002"
+  key                String   @id @db.VarChar(60)
+  chainId            Int
+  lastProcessedBlock BigInt
+  updatedAt          DateTime @updatedAt
+}
+
+/// Transactions the backend itself sends (oracle trigger, chain reaction,
+/// relayed release, test-token faucet), tracked until a final receipt.
+model ChainTransaction {
+  id             String                 @id @default(uuid()) @db.Uuid
+  chainId        Int
+  kind           ChainTransactionKind
+  status         ChainTransactionStatus @default(PENDING)
+  fromAddress    String                 @db.VarChar(42)
+  toAddress      String                 @db.VarChar(42)
+  txHash         String?                @unique @db.VarChar(66)
+  blockNumber    BigInt?
+  commitmentId   String?                @db.Uuid
+  executionId    String?                @db.Uuid
+  eventId        String?                @db.Uuid
+  /// Milestone a RELEASE or EXPIRE_MILESTONE transaction settles.
+  milestoneIndex Int?
+  requestedById  String?                @db.Uuid
+  error          String?                @db.VarChar(1000)
+  submittedAt    DateTime?
+  confirmedAt    DateTime?
+  createdAt      DateTime               @default(now())
+  updatedAt      DateTime               @updatedAt
+
+  commitment  Commitment? @relation(fields: [commitmentId], references: [id], onDelete: Restrict)
+  execution   Execution?  @relation(fields: [executionId], references: [id], onDelete: SetNull)
+  requestedBy User?       @relation(fields: [requestedById], references: [id], onDelete: SetNull)
+
+  @@index([status])
+  @@index([commitmentId, kind])
+  @@index([requestedById, kind, createdAt])
+}
+
+/// EIP-712 ReleaseApproval signature from a registered approver. Verified on
+/// receipt against the approver's wallet; the EscrowManager re-verifies it.
+model ReleaseSignature {
+  id             String   @id @default(uuid()) @db.Uuid
+  migrationPrId  String   @db.Uuid
+  commitmentId   String   @db.Uuid
+  approverId     String   @db.Uuid
+  signer         String   @db.VarChar(42)
+  signature      String   @db.VarChar(2000)
+  /// Milestone index bound into the signed ReleaseApproval.
+  milestoneIndex Int      @default(0)
+  /// Signed `deadline` (unix seconds).
+  deadline       BigInt
+  createdAt      DateTime @default(now())
+
+  migrationPr MigrationPR @relation(fields: [migrationPrId], references: [id], onDelete: Cascade)
+  commitment  Commitment  @relation(fields: [commitmentId], references: [id], onDelete: Restrict)
+  approver    User        @relation(fields: [approverId], references: [id], onDelete: Restrict)
+
+  @@unique([migrationPrId, signer])
+  @@index([commitmentId])
+}

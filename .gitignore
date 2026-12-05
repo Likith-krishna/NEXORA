@@ -1,0 +1,43 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+dist-ssr/
+coverage/
+*.tsbuildinfo
+
+# Environment files — only templates are committed
+.env
+.env.*
+!.env.example
+
+# Generated code
+backend/src/generated/
+
+# Hardhat
+blockchain/artifacts/
+blockchain/cache/
+blockchain/types/
+blockchain/ignition/deployments/chain-31337/
+
+# Logs
+*.log
+npm-debug.log*
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+
+# Browser check output
+frontend/e2e/screenshots/
+
+# Filled-in Cloud Run service definition (the template is committed)
+deploy/cloud-run/service.yaml
+
+# Local seed wallets (scripts/seed-demo.mjs)
+scripts/.seed-wallets.json
