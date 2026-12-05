@@ -42,6 +42,8 @@ export interface LocalChain {
   increaseTime(seconds: number): Promise<void>;
 }
 
+const WINDOWS = process.platform === 'win32';
+
 export async function startHardhatNode(port: number): Promise<LocalChain> {
   const child: ChildProcess = spawn(
     'npx',
@@ -49,7 +51,9 @@ export async function startHardhatNode(port: number): Promise<LocalChain> {
     {
       cwd: BLOCKCHAIN_DIR,
       stdio: ['ignore', 'pipe', 'pipe'],
-      detached: true,
+      detached: !WINDOWS,
+      // npx is npx.cmd on Windows, which Node runs only through a shell.
+      shell: WINDOWS,
     },
   );
   let output = '';
@@ -88,8 +92,14 @@ export async function startHardhatNode(port: number): Promise<LocalChain> {
     async stop() {
       provider.destroy();
       if (child.pid && child.exitCode === null) {
-        process.kill(-child.pid, 'SIGTERM');
-        await new Promise((r) => child.once('exit', r));
+        const exited = new Promise((r) => child.once('exit', r));
+        // Stop the whole tree: the shell or npx wrapper and the Hardhat node.
+        if (WINDOWS)
+          spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
+            stdio: 'ignore',
+          });
+        else process.kill(-child.pid, 'SIGTERM');
+        await exited;
       }
     },
     async mine(blocks = 1) {

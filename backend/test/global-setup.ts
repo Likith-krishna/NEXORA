@@ -21,6 +21,8 @@ export default function setup(): void {
   }
   execFileSync('npx', ['prisma', 'migrate', 'deploy'], {
     stdio: 'inherit',
+    // npx is npx.cmd on Windows, which Node runs only through a shell.
+    shell: process.platform === 'win32',
     env: { ...process.env, DATABASE_URL: url },
   });
 }

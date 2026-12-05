@@ -27,7 +27,7 @@ npm run node              # local JSON-RPC node on http://127.0.0.1:8545
 | `deployments/` | Deployment records for public networks (`localhost.json` is git-ignored) |
 
 Backend integration (events, parameters, listener behaviour, approval
-signatures): [`../docs/blockchain-integration.md`](https://github.com/anishwathvs/nexora/blob/main/docs/blockchain-integration.md).
+signatures): [`../docs/blockchain-integration.md`](../docs/blockchain-integration.md).
 
 ## Deploying
 

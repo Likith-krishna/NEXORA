@@ -9,8 +9,8 @@ npm run prisma:deploy     # apply migrations to DATABASE_URL
 npm run start:dev         # http://localhost:4000/api
 ```
 
-Endpoints: [`../docs/api.md`](https://github.com/anishwathvs/nexora/blob/main/docs/api.md). Data model:
-[`../docs/data-model.md`](https://github.com/anishwathvs/nexora/blob/main/docs/data-model.md).
+Endpoints: [`../docs/api.md`](../docs/api.md). Data model:
+[`../docs/data-model.md`](../docs/data-model.md).
 
 ### Tests
 
@@ -61,4 +61,4 @@ prisma.config.ts          Prisma CLI config (schema path, migrations, DATABASE_U
 
 The API boots without a database. `GET /api/health` returns `status: "ok"` only
 when PostgreSQL is configured **and** reachable; otherwise `"degraded"` with the
-reason. See [`../docs/architecture.md`](https://github.com/anishwathvs/nexora/blob/main/docs/architecture.md).
+reason. See [`../docs/architecture.md`](../docs/architecture.md).

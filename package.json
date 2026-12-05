@@ -30,7 +30,9 @@
     "db:deploy": "npm --prefix backend run prisma:deploy",
     "test:frontend": "npm --prefix frontend test",
     "seed": "node scripts/seed-demo.mjs",
-    "api:contract": "node scripts/api-contract-check.mjs"
+    "api:contract": "node scripts/api-contract-check.mjs",
+    "scenario": "node scripts/scenario-ps-blk-01.mjs",
+    "test:scenario": "npm --prefix backend run test:scenario"
   },
   "devDependencies": {
     "concurrently": "^10.1.0"

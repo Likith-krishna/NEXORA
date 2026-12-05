@@ -3,6 +3,58 @@
 NEXORA is an event-driven blockchain protocol that coordinates economic
 commitments between open-source projects when upstream dependency events occur.
 
+It is built for hackathon problem **PS-BLK-01 — Chain of Consequences**: *an
+event-driven economic coordination protocol that lets open-source projects
+make enforceable cross-project commitments.*
+
+## PS-BLK-01: the required scenario, step by step
+
+Ecosystem: **Library A** (upstream) ← **Project B** (depends on A `^1.4.0`)
+← **Project C** (depends on B). **Project D** depends on A `^2.0.0` and must
+stay unaffected.
+
+| # | Required step | How NEXORA does it | Code | Proof |
+| --- | --- | --- | --- | --- |
+| 0 | Ecosystem graph: Library A and two downstream projects | Projects and dependency edges with declared version ranges; impact is computed over direct and transitive edges, version-aware | `backend/src/modules/dependencies/` (`graph.service.ts`, `version-impact.ts`) | scenario test "registers B, C and D with their declared version ranges" |
+| 1 | B creates a WHEN / IF / THEN commitment and deposits testnet funds into escrow | Structured terms (WHEN event type on an upstream; IF severity, major bump, full funding; THEN amount, token, milestones, approvals, deadline), validated by the backend, registered in `CommitmentRegistry`, funded in `EscrowManager` from B's own wallet | `commitments/commitment-rules.ts`, `CommitmentRegistry.sol`, `EscrowManager.sol` | tests 6–7, 16 |
+| 2 | A simulated critical release in Library A | Either a signed GitHub `release` webhook or a **SIMULATED** event (labelled as such everywhere) | `event-adapter/`, `events/` | tests 2–4 |
+| 3 | The event adapter notifies B | HMAC signature check, delivery and content dedup, verification against GitHub, impact analysis (B direct, C transitive, D unaffected), rule evaluation per commitment, on-chain trigger by the oracle | `event-adapter/event-adapter.service.ts`, `events/events.service.ts`, `blockchain/chain-relayer.service.ts` | tests 2–4, 8; invalid signature and duplicate tests |
+| 4 | A contributor submits the migration PR | PR linked to the triggered commitment and milestone; GitHub metadata stored as evidence | `migrations/` | tests 9–10 |
+| 5 | An authorised maintainer approves | Only **upstream** (Library A) maintainers can approve; self-approval and the sponsor are refused; approval carries an **EIP-712** release signature that `EscrowManager` verifies on-chain | `approvals/`, `blockchain/release-signatures.service.ts` | tests 12–13 |
+| 6 | The smart contract releases escrow | The relayer submits the signed release; `EscrowManager` pays the milestone to B's recipient; insufficient escrow, reverts and double payment are refused | `blockchain/chain-relayer.service.ts`, `EscrowManager.sol` | tests 14–16, failed release and retry, duplicate payment |
+| 7 | A second downstream commitment reacts automatically | C's commitment is registered on-chain as a **child of B's milestone 1**; once the release is final, `triggerByParent` fires it, exactly once, and the Chain Reaction Engine records a `MIGRATION_COMPLETED` event for B | `CommitmentRegistry.sol`, `chain-reaction/chain-reaction.service.ts` | tests 17–19 |
+
+```mermaid
+flowchart LR
+  A[Library A<br/>v2.0.0 release] -->|signed webhook or simulated event| EA[Event adapter<br/>signature · dedup · GitHub verification]
+  EA --> IA[Dependency impact<br/>B direct · C transitive · D unaffected]
+  IA --> RB[B's WHEN / IF / THEN<br/>rule evaluation]
+  RB -->|oracle trigger| REG[(CommitmentRegistry)]
+  ESC[(EscrowManager<br/>B's deposit)] --> PAY
+  RB --> PR[Contributor PR]
+  PR --> AP[Library A maintainer<br/>EIP-712 approval]
+  AP -->|relayer| PAY[On-chain milestone release]
+  PAY -->|final block| CR[triggerByParent<br/>+ Chain Reaction Engine]
+  CR --> C[Project C's commitment<br/>triggered once]
+```
+
+GitHub events are handled **off-chain** by the backend's event adapter; the
+contracts never read GitHub. The oracle (a key holding only `TRIGGER_ROLE`)
+brings verified events on-chain; funds move only with the approvers'
+signatures.
+
+**See it run** (local Hardhat chain, nothing deployed publicly):
+
+```bash
+npm run test:scenario        # 24-test acceptance suite (needs TEST_DATABASE_URL; see Testing)
+npm run scenario             # the same scenario against a fresh local stack, 7 checked steps
+KEEP_RUNNING=1 npm run scenario   # …and keep it up: open the printed guided-demo URL
+```
+
+Details: [docs/ps-blk-01-scenario.md](docs/ps-blk-01-scenario.md) ·
+[docs/guided-demo.md](docs/guided-demo.md) ·
+[docs/ps-blk-01-alignment-audit.md](docs/ps-blk-01-alignment-audit.md)
+
 ## The problem
 
 Modern software is built on chains of open-source dependencies. When an
@@ -35,14 +87,14 @@ GitHub webhooks, repository verification, the PS-BLK-01 Library A → Project B
 → Project C scenario and a read-only guided demo at `/demo`.
 
 - **Not yet deployed to Polygon Amoy**; no Amoy transaction has been verified
-  (see [docs/amoy-deployment.md](https://github.com/anishwathvs/nexora/blob/main/docs/amoy-deployment.md)). On-chain features
+  (see [docs/amoy-deployment.md](docs/amoy-deployment.md)). On-chain features
   are off unless `BLOCKCHAIN_ENABLED=true` (see
-  [docs/blockchain-integration.md](https://github.com/anishwathvs/nexora/blob/main/docs/blockchain-integration.md)).
+  [docs/blockchain-integration.md](docs/blockchain-integration.md)).
 - **Not publicly deployed.** The Cloud Run deployment is prepared and tested
-  as a local container only ([docs/cloud-run.md](https://github.com/anishwathvs/nexora/blob/main/docs/cloud-run.md)); there is
+  as a local container only ([docs/cloud-run.md](docs/cloud-run.md)); there is
   no public URL yet.
 - A pre-deployment security audit and its open risks are in
-  [docs/security.md](https://github.com/anishwathvs/nexora/blob/main/docs/security.md).
+  [docs/security.md](docs/security.md).
 
 ## Quick start for reviewers
 
@@ -100,16 +152,24 @@ Not covered by automation: real screen-reader runs (NVDA, VoiceOver) and
 | Contracts (`blockchain/`) | 80 | Hardhat network: security negatives, replay, reentrancy, milestone accounting invariant |
 | Backend unit | 104 | — |
 | Backend e2e | 124 | Real PostgreSQL and real Hardhat nodes (no mocked chain) |
-| Frontend unit/component | 73 | jsdom |
-| Browser workflows (Playwright) | 12 + 18 + 10 steps | The real app; the on-chain flow and the PS-BLK-01 scenario on a local Hardhat chain |
-| Accessibility (axe-core + keyboard) | 25 screens/states, 40 checks | The real app (and the production container) |
-| Container smoke test | 15 checks (17 over HTTPS) | `scripts/cloud-run-smoke.sh` against the production image |
+| ↳ of which PS-BLK-01 (`npm run test:scenario`) | 24 | Library A → B → C on a Hardhat node, with every negative path |
+| Scenario runner (`npm run scenario`) | 7 steps | A fresh local stack (chain, API, web client); hashes read back from the chain |
+| Web client (`npm run test:frontend`) | syntax and file checks | `node --check`, referenced files exist |
+
+Backend e2e tests need a disposable PostgreSQL database whose name contains
+`test`:
+
+```bash
+TEST_DATABASE_URL=postgresql://<user>:<password>@localhost:5432/nexora_test?schema=public npm run test:scenario
+```
+
+The React client's own suites (component tests, Playwright workflows, axe)
+were removed with that client and are not part of this repository.
 
 ## Stack
 
 | Area | Technology |
 | --- | --- |
-| Frontend | React 19, TypeScript, Vite 8, Tailwind CSS 4, React Router 7 |
 | Backend | NestJS 12 (ESM), REST, Vitest |
 | Database | PostgreSQL, Prisma 7 (`@prisma/adapter-pg`) |
 | Blockchain | Solidity 0.8.28, OpenZeppelin Contracts 5, Hardhat 3 + Ignition, ethers v6, mocha/chai |
@@ -122,8 +182,8 @@ Not covered by automation: real screen-reader runs (NVDA, VoiceOver) and
 frontend/     static web client    → frontend/README.md
 backend/      NestJS API + Prisma  → backend/README.md
 blockchain/   Hardhat project      → blockchain/README.md
-docs/ (on GitHub) architecture.md · environment.md · design-system.md
-scripts/      init-env.mjs
+docs/         architecture, API, data model, PS-BLK-01 scenario, audit, …
+scripts/      init-env, seed-demo, scenario-ps-blk-01, api-contract-check
 ```
 
 Each package is self-contained (own `package.json`, lockfile, `.env.example`,
@@ -198,6 +258,8 @@ and approved commitment, events and a migration PR. See `frontend/README.md`.
 | `chain:node` | Hardhat node |
 | `build` (`build:frontend`, `build:backend`, `build:contracts`) | Production builds / compile (the web client is copied to `frontend/dist`) |
 | `seed` | Seeds an empty local database through the API (`scripts/seed-demo.mjs`) |
+| `scenario` | Runs the PS-BLK-01 Library A → B → C scenario on a fresh local stack (`scripts/scenario-ps-blk-01.mjs`) |
+| `test:scenario` | Runs only the 24-test PS-BLK-01 acceptance suite (backend e2e) |
 | `api:contract` | Checks every web-client API call against the backend's routes |
 | `test` (`test:frontend`, `test:backend`, `test:contracts`) | Web client syntax and file checks, backend unit + e2e, Hardhat tests |
 | `lint`, `typecheck` | Oxlint / TypeScript across packages |
@@ -205,23 +267,25 @@ and approved commitment, events and a migration PR. See `frontend/README.md`.
 
 ## Environment variables
 
-Documented in [docs/environment.md](https://github.com/anishwathvs/nexora/blob/main/docs/environment.md). Templates:
+Documented in [docs/environment.md](docs/environment.md). Templates:
 `backend/.env.example`, `blockchain/.env.example` (the web client needs none; see `frontend/config.js`).
 Local env files are git-ignored. Never commit credentials; use the Hardhat
 keystore for private keys.
 
 ## Documentation
 
-- [Architecture](https://github.com/anishwathvs/nexora/blob/main/docs/architecture.md) — packages, modules, core business flow
-- [REST API](https://github.com/anishwathvs/nexora/blob/main/docs/api.md) — every endpoint with access rules
-- [Data model](https://github.com/anishwathvs/nexora/blob/main/docs/data-model.md) — Prisma models and constraints
-- [Environment](https://github.com/anishwathvs/nexora/blob/main/docs/environment.md) — every variable, per package
-- [Design system](https://github.com/anishwathvs/nexora/blob/main/docs/design-system.md) — tokens, components, layout
-- [PS-BLK-01 scenario](https://github.com/anishwathvs/nexora/blob/main/docs/ps-blk-01-scenario.md) — Library A → Project B → Project C on a local chain: each step, each negative path, how to run it
-- [Guided demo](https://github.com/anishwathvs/nexora/blob/main/docs/guided-demo.md) — the read-only six-step walkthrough at `/demo`, where each value comes from, and how to reproduce it
-- [GitHub event adapter](https://github.com/anishwathvs/nexora/blob/main/docs/event-adapter.md) — signed webhooks, simulated events, version-aware impact
-- [Repository verification](https://github.com/anishwathvs/nexora/blob/main/docs/repository-verification.md) — exists / accessible / controlled, and the evidence for each
-- [Blockchain integration](https://github.com/anishwathvs/nexora/blob/main/docs/blockchain-integration.md) — contract events, approval signatures, listener, oracle/relayer, wallet flows
-- [Security](https://github.com/anishwathvs/nexora/blob/main/docs/security.md) — pre-deployment audit: findings, fixes, open risks
-- [Cloud Run deployment](https://github.com/anishwathvs/nexora/blob/main/docs/cloud-run.md) — prepared, not deployed: architecture, Cloud SQL, Secret Manager, exact commands, migration job, cost estimate, risks
-- [Polygon Amoy runbook](https://github.com/anishwathvs/nexora/blob/main/docs/amoy-deployment.md) — deployment, verification and the real testnet workflow (not yet executed)
+- [Architecture](docs/architecture.md) — packages, modules, core business flow
+- [REST API](docs/api.md) — every endpoint with access rules
+- [Data model](docs/data-model.md) — Prisma models and constraints
+- [Environment](docs/environment.md) — every variable, per package
+- [Design system](docs/design-system.md) — tokens, components, layout
+- [PS-BLK-01 scenario](docs/ps-blk-01-scenario.md) — Library A → Project B → Project C on a local chain: each step, each negative path, how to run it
+- [PS-BLK-01 alignment audit](docs/ps-blk-01-alignment-audit.md) — requirement matrix, what is verified, what is not
+- [Frontend integration checklist](docs/frontend-integration-checklist.md) — what the web client must show per stage, known defects
+- [Guided demo](docs/guided-demo.md) — the read-only six-step walkthrough at `#demo`, where each value comes from, and how to reproduce it
+- [GitHub event adapter](docs/event-adapter.md) — signed webhooks, simulated events, version-aware impact
+- [Repository verification](docs/repository-verification.md) — exists / accessible / controlled, and the evidence for each
+- [Blockchain integration](docs/blockchain-integration.md) — contract events, approval signatures, listener, oracle/relayer, wallet flows
+- [Security](docs/security.md) — pre-deployment audit: findings, fixes, open risks
+- [Cloud Run deployment](docs/cloud-run.md) — prepared, not deployed: architecture, Cloud SQL, Secret Manager, exact commands, migration job, cost estimate, risks
+- [Polygon Amoy runbook](docs/amoy-deployment.md) — deployment, verification and the real testnet workflow (not yet executed)
