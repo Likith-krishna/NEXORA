@@ -498,7 +498,7 @@ const prov=e=>e.src==='GITHUB'?(e.vs==='VERIFIED'?'GITHUB_VERIFIED':e.vs==='FAIL
 const PROV={GITHUB_VERIFIED:['GitHub-verified','ok'],GITHUB_UNVERIFIED:['GitHub · not verified yet','warn'],GITHUB_VERIFICATION_FAILED:['GitHub · verification failed','bad'],MANUAL:['Manual entry','n'],SIMULATED:['Simulated (demo)','warn'],CHAIN_REACTION:['Chain reaction','info'],ONCHAIN:['On-chain','ok']};
 const pb=k=>`<span class="pill p-${PROV[k][1]}">${PROV[k][0]}</span>`;
 const VIA={WEBHOOK:'Signed GitHub webhook',FORM:'Maintainer form',ENGINE:'Chain Reaction Engine'};
-const hash=h=>h?`<span class="hash">${esc(h)}</span>`:'<span class="muted">—</span>';
+const hash=h=>{if(!h)return'<span class="muted">—</span>';const u=NexoraWallet.explorerTx(CHAINCFG,h)||NexoraWallet.explorerAddress(CHAINCFG,h);return u?`<a class="hash" href="${esc(u)}" target="_blank" rel="noopener noreferrer" title="Open in the block explorer">${esc(h)}</a>`:`<span class="hash">${esc(h)}</span>`};
 const secretOf=p=>'whsec_'+H(p.id+':v'+p.sv).slice(2,42);
 /* version-aware impact (simplified port of backend/src/modules/dependencies/version-impact.ts) */
 const semv=v=>{const m=String(v||'').match(/^(\d+)\.(\d+)\.(\d+)/);return m?m.slice(1).map(Number):null};
@@ -638,6 +638,8 @@ const baseImpact=impactTable;
    every action calls the API, then reloads. */
 const API=(window.NEXORA_API_URL||(['5173','8765'].includes(location.port)?`${location.protocol}//${location.hostname}:4000/api`:'/api')).replace(/\/+$/,'');
 let AUTH=localStorage.getItem('nexora.token');
+/* wallet state (frontend/wallet.js): the browser wallet's account and network, and the server's chain config */
+const WS={available:false,status:'idle',account:null,chainId:null,expected:null,err:null};let WSTOP=()=>{},CHAINCFG=null;
 /* The API serves this app with style-src 'self', which ignores inline style="" attributes.
    Re-applying them through the CSSOM (element.style) is allowed, so markup keeps its layout. */
 const applyStyles=n=>{if(n.nodeType!==1)return;const one=el=>{const s=el.getAttribute('style');if(s&&el.__sty!==s){el.style.cssText=s;el.__sty=el.getAttribute('style')}};if(n.hasAttribute('style'))one(n);n.querySelectorAll('[style]').forEach(one)};
@@ -667,16 +669,16 @@ async function loadMe(){const me=await GET('/auth/me');user={id:me.id,full:me.wa
 const isMaint=pid=>!!(user&&user.maint[pid]);
 const isLocal=/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
 const devKeys=()=>{try{return JSON.parse(localStorage.getItem('nexora.devWallets')||'[]')}catch{return[]}};
-openSignIn=function(){const keys=devKeys();const eth=window.ethereum;
+openSignIn=function(){const keys=devKeys();const eth=NexoraWallet.getProvider(window);
  modal(`<h2 id="mt">Sign in with wallet</h2><p class="muted">NEXORA asks your wallet to sign a one-time message. It is not a transaction and costs no gas.</p><ol class="tl" id="sist"><li class="cur"><b>Get a one-time message</b><br><small>POST /auth/nonce</small></li><li class="todo"><b>Sign it with your wallet</b><br><small>EIP-191 signature</small></li><li class="todo"><b>Server checks the signature</b><br><small>POST /auth/verify starts your session</small></li></ol>
  ${isLocal?`<div class="note" style="margin-bottom:12px"><b>Local test wallets.</b> On localhost you can sign in with a throwaway wallet kept in this browser. Use a second one to act as another maintainer (for example to approve a migration someone else submitted).<div style="margin-top:8px">${sel_('dwsel',[...keys.map((k,i)=>[String(i),'Test wallet '+(i+1)+' · '+sa(k.a)]),['new','New test wallet']],keys.length?'0':'new','Test wallet')}</div></div>`:''}
  <div id="sierr" class="help" style="color:var(--bad)"></div><div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap"><button class="btn" data-close>Cancel</button>${isLocal?'<button class="btn '+(eth?'':'pri')+'" id="dw">Sign in with test wallet</button>':''}${eth?'<button class="btn pri" id="mm">Connect MetaMask</button>':''}</div>${!eth&&!isLocal?'<p class="help">No browser wallet found. Install MetaMask to sign in.</p>':''}`);
  const li=$$('#sist li');const step=i=>li.forEach((l,j)=>l.className=j<i?'done':j===i?'cur':'todo');
  const flow=async(btn,getAddr,sign)=>{$('#sierr').textContent='';btn.disabled=true;const t=btn.textContent;btn.textContent='Signing in…';
   try{const addr=await getAddr();step(0);const n=await POST('/auth/nonce',{walletAddress:addr});step(1);const sig=await sign(n.message,addr);step(2);
-   const v=await POST('/auth/verify',{walletAddress:addr,nonce:n.nonce,signature:sig});AUTH=v.accessToken;localStorage.setItem('nexora.token',AUTH);await loadMe();step(3);closeModal();toast('Signed in as '+user.address);dirty=true;render()}
-  catch(e){$('#sierr').textContent=e.message||String(e);btn.disabled=false;btn.textContent=t}};
- $('#mm')&&($('#mm').onclick=()=>flow($('#mm'),async()=>(await eth.request({method:'eth_requestAccounts'}))[0],(m,a)=>eth.request({method:'personal_sign',params:[m,a]})));
+   const v=await POST('/auth/verify',{walletAddress:addr,nonce:n.nonce,signature:sig});AUTH=v.accessToken;localStorage.setItem('nexora.token',AUTH);await loadMe();WS.status='idle';step(3);closeModal();toast('Signed in as '+user.address);dirty=true;render()}
+  catch(e){const m=ocMsg(e).message;$('#sierr').textContent=m;if(WS.status==='connecting'){WS.status='failed';WS.err=m;syncUser()}btn.disabled=false;btn.textContent=t}};
+ $('#mm')&&($('#mm').onclick=()=>flow($('#mm'),async()=>{WS.status='connecting';WS.err=null;syncUser();const a=await NexoraWallet.connect(eth);WS.account=a;WS.chainId=await NexoraWallet.readChainId(eth).catch(()=>null);return a},(m,a)=>eth.request({method:'personal_sign',params:[m,a]}).catch(e=>{throw NexoraWallet.toWalletError(e)})));
  $('#dw')&&($('#dw').onclick=()=>flow($('#dw'),async()=>{if(!window.ethers)throw new Error('The wallet library (vendor/ethers.umd.min.js) did not load.');let ks=devKeys(),v=$('#dwsel').value;
    if(v==='new'){const w=ethers.Wallet.createRandom();ks.push({k:w.privateKey,a:w.address});localStorage.setItem('nexora.devWallets',JSON.stringify(ks));v=String(ks.length-1)}
    flow.w=new ethers.Wallet(ks[+v].k);return flow.w.address},m=>flow.w.signMessage(m)))};
@@ -931,10 +933,10 @@ V.chain=()=>{const {cf,st}=CHAIN||{};const h=st&&!st.error?st:null;const on=cf&&
  return head('Chain status','Contracts, the event listener and the relayer. On-chain features only run when the backend has blockchain support switched on.')+
  (on?'':`<div class="notice rv"><b>Blockchain support is off.</b><span>This server runs with BLOCKCHAIN_ENABLED=false, so deposits stay pending, releases are not sent and the faucet is closed. Everything off-chain works.</span></div>`)+
  `<div class="grid k4">${[['Network',esc(cf?.chainName||'—'),'chain id '+(cf?.chainId??'—')],['Health',h?(h.health.healthy?'Healthy':on?'Problems':'Off'):'—',h?h.health.problems.slice(0,1).map(esc).join('')||'all checks pass':esc(st?.error||'')],['Listener',h&&h.lastProcessedBlock!=null?'Block '+fmt(h.lastProcessedBlock):'Idle',h?`${fmt(h.processedLogs.APPLIED||0)} applied · ${fmt(h.processedLogs.IGNORED||0)} ignored · ${fmt(h.processedLogs.REJECTED||0)} rejected`:''],['Relayer queue',h?h.openTransactions:'—','open backend transactions']].map(k=>`<div class="card kpi rv"><div class="l">${k[0]}</div><div class="v" style="font-size:22px">${k[1]}</div><div class="d">${k[2]}</div></div>`).join('')}</div>
- <div class="grid h2c" style="margin-top:16px">${card('Contracts',cf?.contracts?`<ul class="feed">${[['CommitmentRegistry',cf.contracts.CommitmentRegistry],['EscrowManager',cf.contracts.EscrowManager],['Test token',cf.testToken?.address]].filter(x=>x[1]).map(([n,a])=>`<li><div><b>${n}</b><br>${hash(a)}</div></li>`).join('')}</ul>`:'<p class="muted">No contract addresses configured.</p>'+`<p class="help">Finality: ${esc(String(cf?.finality??'—'))} · RPC ${esc(cf?.publicRpcUrl||'—')}</p>`+'<button class="btn sm" id="vfy" style="margin-top:10px">Re-run network checks</button>')}
+ <div class="grid h2c" style="margin-top:16px">${user?card('Your wallet','<div id="cwal" aria-live="polite"><p class="muted">Checking your wallet…</p></div>'):''}${card('Contracts',cf?.contracts?`<ul class="feed">${[['CommitmentRegistry',cf.contracts.CommitmentRegistry],['EscrowManager',cf.contracts.EscrowManager],['Test token',cf.testToken?.address]].filter(x=>x[1]).map(([n,a])=>`<li><div><b>${n}</b><br>${hash(a)}</div></li>`).join('')}</ul>`:'<p class="muted">No contract addresses configured.</p>'+`<p class="help">Finality: ${esc(String(cf?.finality??'—'))} · RPC ${esc(cf?.publicRpcUrl||'—')}</p>`+'<button class="btn sm" id="vfy" style="margin-top:10px">Re-run network checks</button>')}
  ${card('Test token faucet',`<p class="muted" style="margin-bottom:12px">${cf?.faucet?.available?`Mints ${fmt(cf.faucet.amount)} test tokens to your wallet, once every ${Math.round(cf.faucet.cooldownSeconds/60)} minutes.`:'The faucet is not available on this server.'}</p><button class="btn pri" id="faucet" ${cf?.faucet?.available?'':'disabled'}>Request ${fmt(cf?.faucet?.amount||0)} test tokens</button>`)}</div>
  <h2 style="margin:24px 0 12px">Recent rejected logs</h2>${h&&h.recentRejections.length?table([['Event'],['Commitment'],['Tx'],['Reason']],h.recentRejections.map(r=>({o:r,c:[`<span class="mono">${esc(r.eventName)}</span>`,r.commitmentId?esc(C.find(c=>c.id===r.commitmentId)?.title||r.commitmentId):'—',hash(r.txHash),esc(r.detail||'')]}))):'<div class="card empty rv">No rejected logs.</div>'}`};
-V.chain.after=()=>{$('#faucet').onclick=()=>act('#faucet',()=>POST('/chain/faucet'),r=>'Faucet sent · '+sa(r.txHash),{label:'Sending…'});
+V.chain.after=()=>{if(user)walletSummaryInto('#cwal');$('#faucet').onclick=()=>act('#faucet',()=>POST('/chain/faucet'),r=>'Faucet sent · '+sa(r.txHash),{label:'Sending…'});
  $('#vfy')&&($('#vfy').onclick=()=>{if(user.role!=='ADMIN'){toast('Admin only. Admins are the wallets in ADMIN_WALLET_ADDRESSES on the server.');return}act('#vfy',()=>POST('/chain/status/verify'),'Network checks re-run')})};
 
 /* ---------- audit: GET /audit?entityType&entityId ---------- */
@@ -946,11 +948,11 @@ V.audit.after=async()=>{$('#aty').onchange=()=>{audT=$('#aty').value;audId='';re
  try{const a=await GET('/audit',{entityType:audT,entityId:audId});$('#alist').innerHTML=a.length?auditTable(a):'<div class="card empty rv">No audit entries for this record.</div>'}catch(e){$('#alist').innerHTML=errBox(e)}armReveal($('#alist'))};
 
 /* ---------- profile ---------- */
-V.profile=()=>head('Profile','Your wallet identity, role and the projects you maintain.')+`<div class="grid h2c">${card('Account',kv([['Wallet',`<span class="mono" style="overflow-wrap:anywhere">${esc(user.full)}</span>`],['Role',pill(user.role)],['Signed in with','Wallet signature (EIP-4361 message)']])+`<div class="grid" style="margin-top:14px;gap:10px">${field('Display name',`<input id="dn" value="${esc(user.name)}">`)}${field('GitHub username',`<input id="dgh" value="${esc(user.gh)}">`)}${field('Email',`<input id="dem" type="email" value="${esc(user.email)}">`,'Only you see this.')}</div><div id="perr" class="help" style="color:var(--bad)"></div><div style="display:flex;gap:8px;margin-top:10px"><button class="btn sm pri" id="savep">Save</button><button class="btn sm" id="out">Sign out</button></div>`)}
- <div class="grid" style="align-content:start">${card('Role',`<p class="muted">${user.role==='ADMIN'?'You are an admin: you can expire overdue commitments, re-run chain checks and change other users\' roles.':'Admins are the wallets listed in ADMIN_WALLET_ADDRESSES on the server. They can expire overdue commitments, re-run chain checks and change roles.'}</p>`)}
+V.profile=()=>head('Profile','Your wallet identity, role and the projects you maintain.')+`<div class="grid h2c">${card('Account',kv([['Wallet',`<span class="mono" style="overflow-wrap:anywhere">${esc(user.full)}</span>`],['Role',pill(user.role)],['Signed in with','Wallet signature (EIP-4361 message)']])+`<div class="grid" style="margin-top:14px;gap:10px">${field('Display name',`<input id="dn" value="${esc(user.name)}">`)}${field('GitHub username',`<input id="dgh" value="${esc(user.gh)}">`)}${field('Email',`<input id="dem" type="email" value="${esc(user.email)}">`,'Only you see this.')}</div><div id="perr" class="help" style="color:var(--bad)"></div><div style="display:flex;gap:8px;margin-top:10px"><button class="btn sm pri" id="savep">Save</button><button class="btn sm" id="out">Sign out</button></div><p class="help">Signing out ends your NEXORA session. It does not disconnect MetaMask: to remove this site's access, use MetaMask → Connected sites.</p>`)}
+ <div class="grid" style="align-content:start">${card('Wallet','<div id="pwal" aria-live="polite"><p class="muted">Checking your wallet…</p></div>')}${card('Role',`<p class="muted">${user.role==='ADMIN'?'You are an admin: you can expire overdue commitments, re-run chain checks and change other users\' roles.':'Admins are the wallets listed in ADMIN_WALLET_ADDRESSES on the server. They can expire overdue commitments, re-run chain checks and change roles.'}</p>`)}
  ${card('Projects you maintain',`<ul class="feed">${user.projects.map(m=>`<li>${plink(m.project.id)}<small>${human(m.role)}</small></li>`).join('')||'<li class="muted">None</li>'}</ul>`)}</div></div>`;
 V.profile.after=()=>{$('#savep').onclick=async()=>{const b={displayName:$('#dn').value.trim()||null,githubUsername:$('#dgh').value.trim()||null,email:$('#dem').value.trim()||null};$('#savep').disabled=true;try{await PATCH('/users/me',b);await loadMe();toast('Profile saved');render()}catch(e){formErr('#perr',e);$('#savep').disabled=false}};
- $('#out').onclick=()=>{dropSession();dirty=true;toast('Signed out');location.hash='home'}};
+ $('#out').onclick=()=>{dropSession();dirty=true;toast('Signed out');location.hash='home'};walletSummaryInto('#pwal')};
 
 /* ---------- journey: GET /commitments/:id/journey ---------- */
 const pref=p=>p?`<a href="#project-${p.id}">${esc(p.name)}</a>`:'—';
@@ -984,7 +986,7 @@ V.health.after=()=>{const probe=async i=>{const s=$('#hs'+i);s.innerHTML='<span 
   if(i===0){$('#kapi').textContent=st?human(body.status||'ok'):'Down';$('#kdb').textContent=body.database?(body.database.reachable?'Reachable':body.database.configured?'Unreachable':'Not configured'):'—';const u=body.uptimeSeconds;$('#kup').textContent=u==null?'—':u<3600?Math.round(u/60)+' min':(u/3600).toFixed(1)+' h'}};
  $$('[data-probe]').forEach(b=>b.onclick=()=>probe(+b.dataset.probe));$('#hall').onclick=()=>[0,1,2].forEach(probe);[0,1,2].forEach(probe)};
 
-syncUser=function(){const b=$('#walletBtn');b.textContent=user?user.address:'Sign in with wallet';b.classList.toggle('mono',!!user);const u=N.filter(n=>!n.read).length;$('#ncount').textContent=user&&u?u:''};
+syncUser=function(){const b=$('#walletBtn'),s=NexoraWallet.buttonState({available:WS.available,status:WS.status,account:WS.account,chainId:WS.chainId,expectedChainId:WS.expected,sessionAddress:user?.full,localWallet:!!(user&&devKeyFor(user.full))});b.textContent=s.label;b.title=s.title||(s.kind==='failed'&&WS.err?WS.err:'');b.dataset.state=s.kind;b.classList.toggle('mono',s.kind==='connected');const u=N.filter(n=>!n.read).length;$('#ncount').textContent=user&&u?u:''};
 /* start empty: the sample records above are replaced by API data on the first load */
 [P,D,C,E,PR,X,ES,N,AU].forEach(a=>a.length=0);Object.keys(RISK).forEach(k=>delete RISK[k]);
 
@@ -1039,20 +1041,20 @@ V.users.after=()=>{const q=(location.hash.match(/u=([\w-]+)/)||[])[1];if(q){hist
 // EscrowManager. NEXORA's listener links it only after checking every term in a final block.
 let OC={},OCPAR='',OCPM=0,OCLOG=[],OCAMT='';const ABI={};
 const abi=async n=>ABI[n]||(ABI[n]=await fetch('vendor/abi/'+n+'.json').then(r=>{if(!r.ok)throw new Error('Missing contract ABI '+n);return r.json()}));
-const ocMsg=e=>e instanceof ApiErr?e:new Error(e?.info?.error?.message||e?.error?.message||e?.shortMessage||e?.reason||e?.message||String(e));
+const ocMsg=e=>e instanceof ApiErr?e:NexoraWallet.toWalletError(e);
 const devKeyFor=a=>devKeys().find(x=>String(x.a).toLowerCase()===String(a).toLowerCase());
 const TERMINAL=['EXECUTED','EXPIRED','CANCELLED'];
-function ocRpc(){const cf=OC.cfg;if(!cf.publicRpcUrl)throw new Error('The server offers no public RPC URL for this chain (CHAIN_PUBLIC_RPC_URL).');return new ethers.JsonRpcProvider(cf.publicRpcUrl,cf.chainId,{staticNetwork:true})}
-const ocReader=()=>devKeyFor(user.full)||!window.ethereum?ocRpc():new ethers.BrowserProvider(window.ethereum);
-async function ocSigner(){const cf=OC.cfg,dk=devKeyFor(user.full);
+function ocRpc(cf=OC.cfg){if(!cf.publicRpcUrl)throw new Error('The server offers no public RPC URL for this chain (CHAIN_PUBLIC_RPC_URL).');return new ethers.JsonRpcProvider(cf.publicRpcUrl,cf.chainId,{staticNetwork:true})}
+const ocReader=()=>{const eth=NexoraWallet.getProvider(window);return devKeyFor(user.full)||!eth?ocRpc():new ethers.BrowserProvider(eth)};
+const walletNet=(cf,dk)=>dk?esc(cf.chainName)+' · '+cf.chainId+' <small class="muted">(through the server\'s public RPC)</small>':WS.chainId==null?'<span class="muted">Unknown: wallet not connected</span>':WS.chainId===cf.chainId?esc(cf.chainName)+' · '+cf.chainId:`<span class="pill p-warn">Chain ${WS.chainId}: switch to ${esc(cf.chainName)}</span>`;
+async function ocSigner(){const cf=OC.cfg,dk=devKeyFor(user.full);NexoraWallet.requireAddress(cf.contracts?.CommitmentRegistry,'CommitmentRegistry');NexoraWallet.requireAddress(cf.contracts?.EscrowManager,'EscrowManager');
  if(dk)return{signer:new ethers.Wallet(dk.k,ocRpc()),kind:'Local test wallet'};
- if(!window.ethereum)throw new Error('Signing needs MetaMask (or another injected wallet) holding the signed-in wallet '+user.address+'.');
- const [acc]=await ethereum.request({method:'eth_requestAccounts'});
- if(String(acc).toLowerCase()!==user.full.toLowerCase())throw new Error(`MetaMask is on ${sa(acc)}. Switch it to the signed-in wallet ${user.address}.`);
- const hex='0x'+cf.chainId.toString(16);
- if(parseInt(await ethereum.request({method:'eth_chainId'}),16)!==cf.chainId){try{await ethereum.request({method:'wallet_switchEthereumChain',params:[{chainId:hex}]})}catch(e){if(e.code!==4902)throw e;
-  await ethereum.request({method:'wallet_addEthereumChain',params:[{chainId:hex,chainName:cf.chainName,nativeCurrency:cf.nativeCurrency,rpcUrls:[cf.publicRpcUrl],blockExplorerUrls:cf.explorerUrl?[cf.explorerUrl]:undefined}]})}}
- return{signer:await new ethers.BrowserProvider(window.ethereum).getSigner(),kind:'MetaMask'}}
+ const eth=NexoraWallet.getProvider(window);
+ if(!eth)throw new NexoraWallet.WalletError('unavailable','Signing needs MetaMask (or another injected wallet) holding the signed-in wallet '+user.address+'.');
+ const acc=await NexoraWallet.connect(eth);WS.account=acc;
+ if(!NexoraWallet.sameAddress(acc,user.full))throw new NexoraWallet.WalletError('mismatch',`MetaMask is on ${sa(acc)}. Switch it to the signed-in wallet ${user.address}.`);
+ WS.chainId=await NexoraWallet.ensureChain(eth,cf);syncUser();
+ return{signer:await new ethers.BrowserProvider(eth).getSigner(acc),kind:'MetaMask'}}
 async function ocReads(){const cf=OC.cfg,c=OC.c,a=OC.a,p=ocReader();
  if(p instanceof ethers.BrowserProvider){const n=await p.getNetwork();if(Number(n.chainId)!==cf.chainId)throw new Error(`Your wallet is on chain ${n.chainId}. Switch it to ${cf.chainName} (${cf.chainId}) to read balances.`)}
  const me=user.full,tok=c.tokenAddress||cf.testToken?.address,out={eth:await p.getBalance(me)};
@@ -1065,10 +1067,14 @@ async function loadOnchain(id){const [c,a,cf]=await Promise.all([GET('/commitmen
  const jobs=[ocReads().then(r=>OC.r=r,e=>OC.rErr=ocMsg(e))];
  if(!a.linked&&!TERMINAL.includes(c.status))jobs.push(GET('/chain/commitments/'+id+'/registration',{parentCommitmentId:OCPAR,parentMilestone:OCPM||''}).then(p=>OC.plan=p,e=>OC.planErr=e));
  await Promise.all(jobs)}
-// Sends one wallet transaction, waits for it to be mined, then watches for the listener to record it.
-function ocSend(btn,label,fn){return act(btn,async()=>{try{const w=await ocSigner();const tx=await fn(w);const e={label,h:tx.hash,st:'SUBMITTED',by:w.kind};OCLOG.unshift(e);toast(label+' submitted · '+sa(tx.hash));
-  const rc=await tx.wait();e.st=rc.status===1?'MINED':'FAILED';e.block=rc.blockNumber;if(rc.status!==1)throw new Error(label+' reverted on-chain');return rc}catch(err){throw ocMsg(err)}},
- label+' mined. NEXORA records it once the block is final.',{label:'Confirm in wallet…',after:ocWatch})}
+// Sends one wallet transaction through NexoraWallet's lifecycle (checks, gas estimate, signature, pending,
+// receipt with status 1; one at a time per action), then watches for the listener to record it.
+const TXR=NexoraWallet.createTxRunner();
+const txc=(c,name,...args)=>({estimate:()=>c.getFunction(name).estimateGas(...args),send:()=>c.getFunction(name)(...args)});
+function ocSend(btn,label,fn){return act(btn,async()=>{let w,e=null;try{w=await ocSigner();const q=await fn(w);
+  return await TXR.run(label+':'+OC.id,{...q,onState:(s,i)=>{if(s==='pending'){e={label,h:i.hash,st:'SUBMITTED',by:w.kind};OCLOG.unshift(e);toast(label+' submitted · '+sa(i.hash))}
+   else if(s==='confirmed'){e.st='MINED';e.block=i.blockNumber;e.conf=i.confirmations}else if(s==='failed'&&e){e.st='FAILED';e.err=i.message}}})}catch(err){if(e)render();throw ocMsg(err)}},
+ label+' confirmed on-chain. NEXORA records it once the block is final.',{label:'Confirm in wallet…',after:ocWatch})}
 function ocWatch(){const id=OC.id,sig=a=>JSON.stringify([a.linked,a.onchain.status,a.logs.length,a.transactions.length]),before=sig(OC.a);render();let n=0;
  const t=setInterval(async()=>{if(++n>20||location.hash!=='#onchain-'+id){clearInterval(t);return}try{const a=await GET('/chain/commitments/'+id+'/activity');if(sig(a)!==before){clearInterval(t);OCLOG.forEach(e=>{if(e.st==='MINED')e.st='RECORDED'});dirty=true;render()}}catch{}},3000)}
 function ocCalc(){const {c,a,r}=OC,o=a.onchain,now=Date.now(),total=o.amount?BigInt(o.amount):0n;let remaining=null,refund=0n;
@@ -1085,7 +1091,7 @@ V.onchain=id=>{const {c,a,cfg:cf,plan:p,planErr,r,rErr}=OC;
  if(!cf.enabled)return hd+card('Blockchain support is off on this server','<p class="muted">Commitments can be funded only as records here, which stay pending. To use on-chain escrow, set <span class="mono">BLOCKCHAIN_ENABLED=true</span>, the chain id, RPC URL and contract addresses in the backend environment (backend/.env.example, “Blockchain”), then restart the API.</p>');
  const fu=(v,d=r?.dec??18)=>ethers.formatUnits(v,d),sym=esc(r?.sym||c.tokenSymbol),dk=devKeyFor(user.full);
  const wallet=card('Your wallet',kv([['Address',`<span class="mono" style="overflow-wrap:anywhere">${esc(user.full)}</span>`],['Signs with',dk?'Local test wallet (kept in this browser)':window.ethereum?'MetaMask':'<span class="muted">No wallet found: install MetaMask</span>'],
-  ['Gas',r?`${(+ethers.formatEther(r.eth)).toFixed(4)} ${esc(cf.nativeCurrency?.symbol||'ETH')}`:`<span class="muted">${esc(rErr?.message||'—')}</span>`],['Token balance',r&&r.tok?`${fu(r.bal)} ${sym}`:'—'],['Escrow allowance',r&&r.tok?`${fu(r.allow)} ${sym}`:'—']])+
+  ['Network',walletNet(cf,dk)],['Native balance (gas)',r?`${(+ethers.formatEther(r.eth)).toFixed(4)} ${esc(cf.nativeCurrency?.symbol||'ETH')}`:`<span class="muted">${esc(rErr?.message||'—')}</span>`],['Token balance',r&&r.tok?`${fu(r.bal)} ${sym}`:'—'],['Escrow allowance',r&&r.tok?`${fu(r.allow)} ${sym}`:'—']])+
   `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">${cf.faucet?.available?`<button class="btn sm" id="ocfaucet">Get ${esc(cf.faucet.amount)} test tokens</button>`:''}${cf.chainId===31337&&dk?'<button class="btn sm" id="ocgas">Top up gas to 10 test ETH</button>':''}</div>`);
  const net=card('Network',kv([['Chain',`${esc(cf.chainName)} · ${cf.chainId}`],['CommitmentRegistry',hash(cf.contracts.CommitmentRegistry)],['EscrowManager',hash(cf.contracts.EscrowManager)],['Token',hash(c.tokenAddress||null)],['Finality',cf.finality==='finalized'?'Finalized blocks':esc(cf.finality)+' confirmation(s)']]));
  let main;
@@ -1113,7 +1119,7 @@ V.onchain=id=>{const {c,a,cfg:cf,plan:p,planErr,r,rErr}=OC;
    :`<p class="muted" style="font-size:13px;margin-top:10px">Only the registering wallet (${esc(sa(o.owner))}) can deposit, activate, cancel or refund.</p>`))}
  const rows=[...a.logs.map(l=>({at:l.processedAt,label:l.eventName.replace(/^Commitment/,'').replace(/([a-z])([A-Z])/g,'$1 $2'),h:l.txHash,st:l.outcome==='APPLIED'?'CONFIRMED':l.outcome==='REJECTED'?'REJECTED':l.outcome==='IGNORED'?'IGNORED':'PENDING',d:'block '+l.blockNumber+(l.detail&&l.outcome!=='APPLIED'?' · '+l.detail:'')})),
   ...a.transactions.map(t=>({at:t.createdAt,label:'NEXORA '+human(t.kind).toLowerCase()+' transaction',h:t.txHash,st:t.status,d:t.error||(t.blockNumber?'block '+t.blockNumber:'')}))].sort((x,y)=>String(x.at).localeCompare(String(y.at)));
- const activity=card('Recorded activity',(OCLOG.length?`<div class="jk">From this browser</div><ul class="feed">${OCLOG.map(e=>`<li><div><b>${esc(e.label)}</b><br><small>${hash(e.h)}${e.block?' · block '+e.block:''} · ${esc(e.by)}</small></div>${e.st==='RECORDED'?pill('CONFIRMED'):e.st==='FAILED'?pill('FAILED'):'<span class="pill p-warn">'+(e.st==='MINED'?'Mined · recording':'Pending')+'</span>'}</li>`).join('')}</ul><div class="jk" style="margin-top:12px">Final blocks (NEXORA listener)</div>`:'')+
+ const activity=card('Recorded activity',(OCLOG.length?`<div class="jk">From this browser</div><ul class="feed">${OCLOG.map(e=>`<li><div><b>${esc(e.label)}</b><br><small>${hash(e.h)}${e.block?' · block '+e.block:''}${e.conf?' · '+e.conf+' confirmation'+(e.conf===1?'':'s'):''} · ${esc(e.by)}${e.err?' · '+esc(e.err):''}</small></div>${e.st==='RECORDED'?pill('CONFIRMED'):e.st==='FAILED'?pill('FAILED'):'<span class="pill p-warn">'+(e.st==='MINED'?'Mined · recording':'Pending')+'</span>'}</li>`).join('')}</ul><div class="jk" style="margin-top:12px">Final blocks (NEXORA listener)</div>`:'')+
   (rows.length?`<ul class="feed">${rows.map(x=>`<li><div><b>${esc(x.label)}</b><br><small>${hash(x.h)} ${esc(x.d)}</small></div>${pill(x.st)}</li>`).join('')}</ul>`:'<p class="muted">No on-chain activity recorded yet.</p>'));
  return hd+`<div class="grid h2c">${main}<div>${wallet}<div style="height:16px"></div>${net}</div></div><div style="height:16px"></div>`+activity};
 V.onchain.after=id=>{$('#ocref').onclick=()=>{dirty=true;render()};if(!OC.cfg?.enabled)return;const cf=OC.cfg,re=()=>{dirty=true;render()};
@@ -1124,20 +1130,20 @@ V.onchain.after=id=>{$('#ocref').onclick=()=>{dirty=true;render()};if(!OC.cfg?.e
  $('#ocsettok')&&($('#ocsettok').onclick=()=>act('#ocsettok',()=>PATCH('/commitments/'+id,{action:{type:'FUND_MIGRATION',amount:String(OC.c.amount),tokenSymbol:OC.r?.tok===cf.testToken.address&&OC.r.sym?OC.r.sym:OC.c.tokenSymbol,tokenAddress:cf.testToken.address}}),'Token contract saved',{after:re}));
  $('#ocreg')&&($('#ocreg').onclick=()=>ocSend('#ocreg','Registration',async w=>{const p=OC.plan,q=p.params,reg=new ethers.Contract(cf.contracts.CommitmentRegistry,await abi('CommitmentRegistry'),w.signer);
   const base={...q,amount:BigInt(q.amount),settlementWindow:BigInt(q.settlementWindow),parentId:BigInt(q.parentId)};
-  if(p.function==='register'||!p.milestones)return reg.register(base);
-  return reg.registerWithMilestones({...base,settlementWindow:0n,requiredApprovals:0},p.milestones.map(m=>({amount:BigInt(m.amount),settlementWindow:BigInt(m.settlementWindow),requiredApprovals:m.requiredApprovals})),BigInt(p.parentMilestone))}));
+  if(p.function==='register'||!p.milestones)return txc(reg,'register',base);
+  return txc(reg,'registerWithMilestones',{...base,settlementWindow:0n,requiredApprovals:0},p.milestones.map(m=>({amount:BigInt(m.amount),settlementWindow:BigInt(m.settlementWindow),requiredApprovals:m.requiredApprovals})),BigInt(p.parentMilestone))}));
  if(!OC.a.linked)return;const oid=BigInt(OC.a.onchain.id),reg=async w=>new ethers.Contract(cf.contracts.CommitmentRegistry,await abi('CommitmentRegistry'),w.signer),esm=async w=>new ethers.Contract(cf.contracts.EscrowManager,await abi('EscrowManager'),w.signer);
- $('#ocact')&&($('#ocact').onclick=()=>ocSend('#ocact','Activation',async w=>(await reg(w)).activate(oid)));
+ $('#ocact')&&($('#ocact').onclick=()=>ocSend('#ocact','Activation',async w=>txc(await reg(w),'activate',oid)));
  $('#occan')&&($('#occan').onclick=()=>{modal(`<h2 id="mt">Cancel on-chain commitment #${esc(OC.a.onchain.id)}?</h2><p class="muted">The commitment can no longer be triggered. Anything already deposited can then be refunded to your wallet. This cannot be undone.</p><div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn" data-close>Keep it</button><button class="btn pri" id="occanok">Cancel on-chain</button></div>`);
-  $('#occanok').onclick=()=>{closeModal();ocSend('#occan','Cancellation',async w=>(await reg(w)).cancel(oid))}});
- $('#ocrefund')&&($('#ocrefund').onclick=()=>ocSend('#ocrefund','Refund',async w=>(await esm(w)).refund(oid)));
+  $('#occanok').onclick=()=>{closeModal();ocSend('#occan','Cancellation',async w=>txc(await reg(w),'cancel',oid))}});
+ $('#ocrefund')&&($('#ocrefund').onclick=()=>ocSend('#ocrefund','Refund',async w=>txc(await esm(w),'refund',oid)));
  if(!$('#ocamt'))return;const r=OC.r,k=OC.k;
  const amt=()=>{let v;try{v=ethers.parseUnits($('#ocamt').value.trim()||'0',r.dec)}catch{v=null}
   const err=v===null||v<=0n?`Enter a positive amount with at most ${r.dec} decimals.`:v>k.remaining?`At most ${ethers.formatUnits(k.remaining,r.dec)} ${r.sym} is still needed.`:v>r.bal?`Your wallet holds ${ethers.formatUnits(r.bal,r.dec)} ${r.sym}.`:'';
   $('#ocamterr').textContent=err;const need=!err&&v>r.allow;$('#ocappr').disabled=!!err||!need;$('#ocdep').disabled=!!err||need;return err?null:v};
  $('#ocamt').oninput=()=>{OCAMT=$('#ocamt').value;amt()};amt();
- $('#ocappr').onclick=()=>{const v=amt();if(v!==null)ocSend('#ocappr','Token approval',async w=>new ethers.Contract(r.tok,await abi('MockERC20'),w.signer).approve(cf.contracts.EscrowManager,v))};
- $('#ocdep').onclick=()=>{const v=amt();if(v!==null)ocSend('#ocdep','Deposit',async w=>{const tx=await (await esm(w)).deposit(oid,v);OCAMT='';return tx})}};
+ $('#ocappr').onclick=()=>{const v=amt();if(v!==null)ocSend('#ocappr','Token approval',async w=>txc(new ethers.Contract(NexoraWallet.requireAddress(r.tok,'Token contract'),await abi('MockERC20'),w.signer),'approve',cf.contracts.EscrowManager,v))};
+ $('#ocdep').onclick=()=>{const v=amt();if(v!==null)ocSend('#ocdep','Deposit',async w=>{const q=txc(await esm(w),'deposit',oid,v);return{estimate:q.estimate,send:async()=>{const tx=await q.send();OCAMT='';return tx}}})}};
 /* commitment form: optional token contract (prefilled with the chain's test token for new drafts) */
 const _cnAfter=V['commitment-new'].after;
 V['commitment-new'].after=a=>{_cnAfter(a);const tk=$('#tk');if(!tk)return;const c=editId?C.find(x=>x.id===editId):null;
@@ -1145,10 +1151,37 @@ V['commitment-new'].after=a=>{_cnAfter(a);const tk=$('#tk');if(!tk)return;const 
  if(c&&c.tokAddr)$('#tka').value=c.tokAddr;else GET('/chain/config').then(cf=>{if(!c&&cf.enabled&&cf.testToken&&!$('#tka').value)$('#tka').value=cf.testToken.address}).catch(()=>{})};
 
 /* top-bar network chip shows the server's chain, not a fixed name */
-GET('/chain/config').then(cf=>{const a=$('a.chip[href="#chain"]');if(a&&a.lastChild)a.lastChild.textContent=cf.enabled?cf.chainName:'Chain off'}).catch(()=>{});
+GET('/chain/config').then(cf=>{CHAINCFG=cf;WS.expected=cf.enabled?cf.chainId:null;const a=$('a.chip[href="#chain"]');if(a&&a.lastChild)a.lastChild.textContent=cf.enabled?cf.chainName:'Chain off';syncUser()}).catch(()=>{});
+/* wallet panel (profile, chain status): connection, network and real balances read from the chain */
+async function walletSummaryInto(sel){if(!$(sel)||!user)return;const dk=devKeyFor(user.full),eth=NexoraWallet.getProvider(window);
+ const rows=[['Status',dk?'Local test wallet (kept in this browser)':!eth?'No browser wallet found. <a href="https://metamask.io/download/" target="_blank" rel="noopener noreferrer">Install MetaMask</a>':WS.account?(NexoraWallet.sameAddress(WS.account,user.full)?'MetaMask connected':`<span class="pill p-warn">MetaMask is on ${esc(sa(WS.account))}</span>`):'MetaMask locked or not connected to this site']];
+ let cf=null;try{cf=CHAINCFG||(CHAINCFG=await GET('/chain/config'));
+  if(!cf.enabled)rows.push(['Network','<span class="muted">Blockchain support is off on this server</span>']);
+  else{rows.push(['Network',walletNet(cf,dk)]);let p=null;if(dk||!eth){if(cf.publicRpcUrl)p=ocRpc(cf)}else if(WS.chainId===cf.chainId)p=new ethers.BrowserProvider(eth);
+   if(p){rows.push(['Native balance',`${(+ethers.formatEther(await p.getBalance(user.full))).toFixed(4)} ${esc(cf.nativeCurrency?.symbol||'ETH')}`]);const tok=cf.testToken?.address;
+    if(tok){const t=new ethers.Contract(tok,await abi('MockERC20'),p);const [d,sy,b]=await Promise.all([t.decimals(),t.symbol(),t.balanceOf(user.full)]);rows.push([esc(sy)+' balance',`${esc(ethers.formatUnits(b,d))} ${esc(sy)}`])}}
+   else rows.push(['Balances',`<span class="muted">Switch your wallet to ${esc(cf.chainName)} to read balances.</span>`])}}
+ catch(e){rows.push(['Balances',`<span class="muted">${esc(ocMsg(e).message)}</span>`])}
+ const box=$(sel);if(!box)return;box.innerHTML=kv(rows)+(eth&&!dk&&cf?.enabled&&WS.chainId!==cf.chainId?`<button class="btn sm" id="${sel.slice(1)}sw">Switch to ${esc(cf.chainName)}</button>`:'');
+ const sw=$(sel+'sw');if(sw)sw.onclick=()=>act(sw,()=>NexoraWallet.ensureChain(eth,cf).then(id=>{WS.chainId=id;syncUser()}).catch(e=>{throw ocMsg(e)}),'Wallet switched to '+cf.chainName,{label:'Switching…'})}
+/* wallet events: silent reconnect after a refresh (eth_accounts, no prompt), account and network switches, lock and disconnect */
+const onWalletPage=()=>/^#(onchain-|profile$|chain$)/.test(location.hash);
+function walletEvents(eth){WSTOP();WS.available=!!eth;syncUser();if(!eth)return;
+ NexoraWallet.connect(eth,{prompt:false}).then(a=>{WS.account=a;return NexoraWallet.readChainId(eth)}).then(id=>{WS.chainId=id;syncUser()}).catch(()=>{});
+ WSTOP=NexoraWallet.watch(eth,{
+  onAccounts:a=>{WS.account=a[0]||null;syncUser();if(!user||devKeyFor(user.full))return;
+   if(!WS.account)toast('MetaMask is locked or no longer connected to NEXORA. You stay signed in; wallet actions need MetaMask again.');
+   else if(!NexoraWallet.sameAddress(WS.account,user.full))toast(`MetaMask switched to ${sa(WS.account)}. Switch back to ${user.address}, or sign out and sign in with the new account.`);
+   if(onWalletPage()){dirty=true;render()}},
+  onChain:id=>{WS.chainId=id;syncUser();if(onWalletPage()){dirty=true;render()}},
+  onDisconnect:()=>{WS.account=null;syncUser()}})}
+NexoraWallet.onProviderReady(window,walletEvents);
+addEventListener('pagehide',()=>WSTOP());
 
 buildLanding();
-$('#walletBtn').onclick=()=>user?location.hash='profile':openSignIn();
+$('#walletBtn').onclick=()=>{if(!user)return openSignIn();const eth=NexoraWallet.getProvider(window);
+ if($('#walletBtn').dataset.state==='wrong_network'&&eth&&CHAINCFG)return NexoraWallet.ensureChain(eth,CHAINCFG).then(id=>{WS.chainId=id;syncUser();if(onWalletPage()){dirty=true;render()}},e=>toast(ocMsg(e).message));
+ location.hash='profile'};
 $('#modal').onclick=e=>{if(e.target.id==='modal')closeModal()};
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeModal()});
 $('#menuBtn').onclick=()=>$('#side').classList.toggle('open');

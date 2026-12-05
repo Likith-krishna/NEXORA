@@ -54,7 +54,7 @@
    <span style="flex:1"></span>
    <a class="chip hide-sm" href="#chain" style="text-decoration:none"><span class="dot"></span>Polygon Amoy</a>
    <a class="btn sm" href="#notifications" aria-label="Notifications"><svg class="ic" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0112 0v5l2 2H4zM10 20h4"/></svg><span id="ncount"></span></a>
-   <button class="btn sm" id="walletBtn">Sign in with wallet</button>
+   <button class="btn sm" id="walletBtn" aria-live="polite">Connect Wallet</button>
   </header>
   <main id="view"></main>
  </div>
@@ -65,6 +65,7 @@
 
 <script src="vendor/ethers.umd.min.js"></script>
 <script src="config.js"></script>
+<script src="wallet.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

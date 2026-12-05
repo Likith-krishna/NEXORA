@@ -65,6 +65,40 @@ describe('Authentication security', () => {
       .expect(401);
   });
 
+  it('refuses a signature by another key over the right message, and keeps the nonce for its owner', async () => {
+    const owner = Wallet.createRandom();
+    const attacker = Wallet.createRandom();
+    const walletAddress = owner.address.toLowerCase();
+    const n = await http().post('/api/auth/nonce').send({ walletAddress }).expect(200);
+    // The attacker signs the owner's exact challenge and claims the owner's address.
+    const forged = await attacker.signMessage(n.body.message);
+    const res = await http()
+      .post('/api/auth/verify')
+      .send({ walletAddress, nonce: n.body.nonce, signature: forged })
+      .expect(401);
+    expect(res.body.message).toMatch(/does not match the wallet address/);
+    // A signature over a different message (e.g. one the attacker chose) fails the same way.
+    const other = await owner.signMessage(n.body.message + ' ');
+    await http().post('/api/auth/verify').send({ walletAddress, nonce: n.body.nonce, signature: other }).expect(401);
+    // A failed attempt does not burn the challenge: the real owner can still use it, once.
+    const signature = await owner.signMessage(n.body.message);
+    await http().post('/api/auth/verify').send({ walletAddress, nonce: n.body.nonce, signature }).expect(200);
+    await http().post('/api/auth/verify').send({ walletAddress, nonce: n.body.nonce, signature }).expect(401);
+  });
+
+  it('refuses malformed signatures', async () => {
+    const walletAddress = Wallet.createRandom().address.toLowerCase();
+    const n = await http().post('/api/auth/nonce').send({ walletAddress }).expect(200);
+    for (const signature of ['0x1234', 'not-hex', '0x' + 'zz'.repeat(65)])
+      await http().post('/api/auth/verify').send({ walletAddress, nonce: n.body.nonce, signature }).expect(400);
+    // Well-formed length but not a valid secp256k1 signature.
+    const res = await http()
+      .post('/api/auth/verify')
+      .send({ walletAddress, nonce: n.body.nonce, signature: '0x' + '00'.repeat(65) })
+      .expect(401);
+    expect(res.body.message).toMatch(/Malformed signature|does not match/);
+  });
+
   it('refuses an expired nonce', async () => {
     const wallet = Wallet.createRandom();
     const walletAddress = wallet.address.toLowerCase();
