@@ -51,8 +51,9 @@ transaction is signed to log in:
 2. MetaMask signs it with `personal_sign` (EIP-191). This costs no gas.
 3. `POST /api/auth/verify { walletAddress, nonce, signature }` recovers the
    signer server-side, consumes the nonce once and returns a JWT.
-4. `GET /api/auth/me` loads the user. The token is kept in `localStorage`
-   (`nexora.token`).
+4. `GET /api/auth/me` loads the user. The token is kept in `sessionStorage`
+   (`nexora.token`): it lasts until the tab closes. A copy left in
+   `localStorage` by older versions is deleted on load.
 
 After a refresh the page reconnects silently (`eth_accounts`, no prompt) and
 listens for `accountsChanged`, `chainChanged` and `disconnect`; listeners are

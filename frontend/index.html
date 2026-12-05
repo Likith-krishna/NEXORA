@@ -4,17 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>NEXORA web app</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="app.css">
 
 </head>
 <body>
-<div id="prog"></div>
+<button class="skip" id="skipLink" type="button">Skip to main content</button>
+<div id="prog" aria-hidden="true"></div>
 
-<div class="land" id="land">
+<div class="land" id="land" role="main" aria-label="NEXORA overview">
  <nav class="lnav" aria-label="Landing"><b>NEXORA</b><span class="step" id="lstep">Intro</span><a class="btn pri sm" href="#dashboard">Open app</a></nav>
- <section class="intro" id="intro" aria-label="Intro"><div class="stick">
+ <section class="intro" id="intro" aria-label="Intro" tabindex="-1"><div class="stick">
   <canvas id="vcan" aria-hidden="true"></canvas><div class="fade"></div>
   <div class="txt" id="itxt"><h1><span>Fund the fix</span><span>before the</span><span>break.</span></h1>
    <p class="sub">NEXORA is an event-driven protocol for open-source projects. Downstream projects lock money in on-chain escrow, and it pays out automatically when an upstream change forces them to migrate.</p>
@@ -37,12 +36,12 @@
  </div></section>
  <section class="cards" id="how" aria-label="How a commitment plays out"><div class="stick">
   <div class="ch"><h2>How a commitment plays out</h2><p>Six steps, from registering a project to money reaching the team that migrated. Keep scrolling.</p></div>
-  <div style="display:flex;align-items:center;min-height:0"><div class="track" id="track"></div></div>
+  <div class="u-flex u-icenter u-minh-0"><div class="track" id="track"></div></div>
   <div class="crail"><svg id="crail"></svg></div>
  </div></section>
  <section class="feat"><h2 class="rv">Every part of the protocol has a page.</h2><div class="fgrid" id="fgrid"></div></section>
  <section class="cta"><h2 class="rv">Lock in the next migration today.</h2><a class="btn pri big rv" href="#commitment-new">Write a commitment</a></section>
- <div class="lfoot">NEXORA. Polygon Amoy (chain 80002). Figures on this landing page are illustrative; the app shows live records.</div>
+ <div class="lfoot">NEXORA. The contracts are tested on a local Hardhat chain; Polygon Amoy (chain 80002) is the target network and is not deployed yet. Figures on this landing page are illustrative; the app shows live records.</div>
 </div>
 
 <div class="app" id="app">
@@ -51,12 +50,12 @@
   <header class="top">
    <button class="btn menu sm" id="menuBtn" aria-label="Open menu"><svg class="ic" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
    <div class="search"><input id="q" placeholder="Search projects, commitments" aria-label="Search"></div>
-   <span style="flex:1"></span>
-   <a class="chip hide-sm" href="#chain" style="text-decoration:none"><span class="dot"></span>Polygon Amoy</a>
+   <span class="u-grow"></span>
+   <a class="chip hide-sm u-no-underline" href="#chain"><span class="dot"></span>Chain</a>
    <a class="btn sm" href="#notifications" aria-label="Notifications"><svg class="ic" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0112 0v5l2 2H4zM10 20h4"/></svg><span id="ncount"></span></a>
    <button class="btn sm" id="walletBtn" aria-live="polite">Connect Wallet</button>
   </header>
-  <main id="view"></main>
+  <main id="view" tabindex="-1"></main>
  </div>
 </div>
 
@@ -65,6 +64,7 @@
 
 <script src="vendor/ethers.umd.min.js"></script>
 <script src="config.js"></script>
+<script src="format.js"></script>
 <script src="wallet.js"></script>
 <script src="app.js"></script>
 </body>

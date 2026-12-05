@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const files = ['index.html', 'app.css', 'app.js', 'wallet.js', 'config.js', 'vendor', 'frames', 'cards'];
+const files = ['index.html', 'app.css', 'app.js', 'format.js', 'wallet.js', 'config.js', 'vendor', 'frames', 'cards'];
 const html = readFileSync(join(root, 'index.html'), 'utf8');
 const refs = [...html.matchAll(/(?:src|href)="([^"#:]+)"/g)].map((m) => m[1]);
 const missing = [...files, ...refs].filter((f) => !existsSync(join(root, f)));

@@ -62,8 +62,10 @@ now carries:
 
 - `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`.
   This means no inline script, no inline `<style>`, no third-party origin and
-  no framing. The web client re-applies its inline `style=""` attributes through
-  the CSSOM (`element.style`), which `style-src` does not restrict. The wallet is reached through the injected provider,
+  no framing. The web client has no inline `style=""` attributes (layout tweaks
+  are `u-*` classes in `app.css`; `frontend/test/static.test.mjs` fails on any
+  inline style, inline script or `on*=` handler), so the page raises no CSP
+  violations. The wallet is reached through the injected provider,
   not the network. With chain mode on, the origin (only) of
   `CHAIN_PUBLIC_RPC_URL` is added to `connect-src` (`contentSecurityPolicy()` in
   `backend/src/common/http/security.ts`), because the browser reads balances

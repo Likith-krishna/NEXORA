@@ -8,8 +8,8 @@
     "dev": "node server.mjs",
     "start": "node server.mjs",
     "build": "node scripts/build.mjs",
-    "test": "node --check app.js && node --check wallet.js && node --check server.mjs && node scripts/build.mjs --check && node --test test/wallet.test.mjs",
-    "lint": "node --check app.js && node --check wallet.js",
-    "typecheck": "node --check app.js && node --check wallet.js"
+    "test": "node --check app.js && node --check format.js && node --check wallet.js && node --check server.mjs && node scripts/build.mjs --check && node --test test/*.test.mjs",
+    "lint": "node ../backend/node_modules/oxlint/bin/oxlint -c .oxlintrc.json --deny-warnings app.js format.js wallet.js server.mjs scripts test",
+    "typecheck": "node --check app.js && node --check format.js && node --check wallet.js"
   }
 }

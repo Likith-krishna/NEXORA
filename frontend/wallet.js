@@ -280,7 +280,7 @@
 
   function explorerBase(cfg) {
     const base = cfg && typeof cfg.explorerUrl === 'string' ? cfg.explorerUrl.trim().replace(/\/+$/, '') : '';
-    return /^https:\/\//.test(base) ? base : null;
+    return base.startsWith('https://') ? base : null;
   }
 
   /** Block-explorer link for a transaction hash, or null (no explorer or bad hash). */
@@ -348,6 +348,34 @@
     return { run, busy: (key) => inFlight.has(key) };
   }
 
+  const EIP712_DOMAIN_FIELDS = { name: 'string', version: 'string', chainId: 'uint256', verifyingContract: 'address', salt: 'bytes32' };
+
+  /**
+   * The JSON payload for eth_signTypedData_v4 from the API's typed data
+   * ({ domain, types, primaryType, message }; `types` without EIP712Domain).
+   * EIP712Domain lists only the fields the domain actually has, in the
+   * standard order, so the wallet hashes exactly what the contract does.
+   */
+  function typedDataPayload(td) {
+    if (!td || !td.domain || !td.types || !td.primaryType || !td.message)
+      throw new WalletError('invalid_config', 'The release approval data from the server is incomplete.');
+    const EIP712Domain = Object.keys(EIP712_DOMAIN_FIELDS)
+      .filter((k) => td.domain[k] !== undefined)
+      .map((k) => ({ name: k, type: EIP712_DOMAIN_FIELDS[k] }));
+    return JSON.stringify({ domain: td.domain, types: { EIP712Domain, ...td.types }, primaryType: td.primaryType, message: td.message });
+  }
+
+  /** EIP-712 signature by `account` through the browser wallet (eth_signTypedData_v4); errors are classified. */
+  async function signTypedData(provider, account, td) {
+    if (!provider) throw new WalletError('unavailable', 'No browser wallet found. Install MetaMask to continue.');
+    const payload = typedDataPayload(td);
+    try {
+      return await provider.request({ method: 'eth_signTypedData_v4', params: [account, payload] });
+    } catch (e) {
+      throw toWalletError(e);
+    }
+  }
+
   const api = {
     WalletError,
     shortAddr,
@@ -366,6 +394,8 @@
     explorerAddress,
     requireAddress,
     createTxRunner,
+    typedDataPayload,
+    signTypedData,
   };
   root.NexoraWallet = Object.freeze(api);
 })(typeof globalThis !== 'undefined' ? globalThis : this);

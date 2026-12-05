@@ -320,3 +320,39 @@ test('duplicate submission is refused while the first is in flight, allowed afte
   assert.equal(runner.busy('deposit:c1'), false);
   await runner.run('deposit:c1', { send: async () => tx(receipt(1)) });
 });
+
+// ---- EIP-712 release approvals ---------------------------------------------
+
+const TD = {
+  domain: { name: 'NEXORA Escrow', version: '1', chainId: 80002, verifyingContract: A },
+  types: { ReleaseApproval: [{ name: 'commitmentId', type: 'uint256' }] },
+  primaryType: 'ReleaseApproval',
+  message: { commitmentId: '7' },
+};
+
+test('typed data payload: EIP712Domain lists exactly the domain fields, in the standard order', () => {
+  const p = JSON.parse(W.typedDataPayload(TD));
+  assert.deepEqual(p.types.EIP712Domain, [
+    { name: 'name', type: 'string' },
+    { name: 'version', type: 'string' },
+    { name: 'chainId', type: 'uint256' },
+    { name: 'verifyingContract', type: 'address' },
+  ]);
+  assert.deepEqual(p.types.ReleaseApproval, TD.types.ReleaseApproval);
+  assert.equal(p.primaryType, 'ReleaseApproval');
+  assert.deepEqual(p.message, TD.message);
+  const noVersion = JSON.parse(W.typedDataPayload({ ...TD, domain: { name: 'X', chainId: 1 } }));
+  assert.deepEqual(noVersion.types.EIP712Domain.map((f) => f.name), ['name', 'chainId']);
+  assert.throws(() => W.typedDataPayload({ domain: {}, types: {} }), (e) => e.kind === 'invalid_config');
+});
+
+test('signTypedData: asks the wallet with eth_signTypedData_v4 for the given account', async () => {
+  const p = fakeProvider({ answers: { eth_signTypedData_v4: (params) => (params[0] === A && JSON.parse(params[1]).primaryType === 'ReleaseApproval' ? '0x' + '11'.repeat(65) : null) } });
+  assert.equal(await W.signTypedData(p, A, TD), '0x' + '11'.repeat(65));
+});
+
+test('signTypedData: a rejection in the wallet is reported as such', async () => {
+  const p = fakeProvider({ answers: { eth_signTypedData_v4: () => { throw { code: 4001, message: 'User denied message signature.' }; } } });
+  await assert.rejects(W.signTypedData(p, A, TD), (e) => e.kind === 'rejected');
+  await assert.rejects(W.signTypedData(null, A, TD), (e) => e.kind === 'unavailable');
+});

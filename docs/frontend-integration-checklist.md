@@ -4,7 +4,7 @@ For whoever builds or replaces the web client. The backend already implements
 and tests every PS-BLK-01 step (24-test acceptance suite, `npm run
 test:scenario`). What a judge sees depends on the frontend showing it. This
 list is written against the current static client (`frontend/app.js`) as of
-2026-12-05; nothing in the frontend was changed to produce it.
+2026-12-05 and updated as the defects were fixed.
 
 ## How to check your frontend against real data
 
@@ -26,18 +26,18 @@ CSP: same-origin scripts and styles only, no inline `<script>`, no third-party
 
 ## Defects found in the current client
 
-Items 1–2 were fixed in `app.js` (`applyJ`, `NETOF`, `demoCid`): the demo and journey pages now read the network and `triggerByParent` from the journey API and the escrow address from `GET /chain/config`.
+Items 1–8 are fixed. Items 1–2 were fixed in `app.js` (`applyJ`, `NETOF`, `demoCid`): the demo and journey pages now read the network and `triggerByParent` from the journey API and the escrow address from `GET /chain/config`.
 
 | # | Severity | Where | What is wrong | Fix |
 | --- | --- | --- | --- | --- |
 | 1 | **Fixed 2026-12-05** (was High: fabricated chain data) | `app.js` line 491: `NET='Polygon Amoy · chain 80002'`, `TOKEN='0x51b9…c6e0'`, `ESCROW='0x8f02…14ad'`; used by demo step 3 (`demoFacts`, line 558) | The guided demo's escrow step shows a fixed token address, escrow address and "Polygon Amoy" for every run. On a local run all three are wrong | Take the network from the commitment's `onchainChainId` and `GET /chain/config` (`chainName`, `chainId`), the escrow address from `config.contracts.EscrowManager` (only when the chain ids match), the token from the commitment's `tokenAddress` / journey `funding` |
 | 2 | **Fixed 2026-12-05** (was High: hid the chain reaction's proof) | demo step 6 (`demoFacts`), `ch.tbp` | "triggerByParent —" is blank although the backend returns the confirmed transaction | Read it from `GET /commitments/:childId/journey`: the child node's `transactions[]` entry with `kind === 'TRIGGER_BY_PARENT'` and `status === 'CONFIRMED'` (`txHash`, `blockNumber`). The live mapper sets `tbp: null` and never fills it |
-| 3 | Medium: misleading pictures | `frontend/cards/s1.webp` … `s6.webp` | Step images show prototype projects ("tinyhttp-core", "cryptkit", "nexora-app") next to the run's real projects | Remove them, or replace with neutral illustrations without project names |
-| 4 | Medium | `app.js` lines 253, 382, 604 | Fixed "Polygon Amoy" text: commitment On-chain tab placeholder, the faucet card ("Get mUSDC on Polygon Amoy"), the sign-in note | Use `chainName` from `GET /chain/config` |
-| 5 | Medium | `app.js` prototype data (`P`, `D`, `C`, `E`, `PR`, `X`, `ES` initial arrays, line ~56 onward) and the landing's "How it works" copy (line ~400: "EscrowManager on Polygon Amoy", `deposit(id, 4000)`) | The live layer replaces the arrays after loading, but the sample records and fake hashes are still in the shipped code, and the landing describes a deployment that does not exist | Delete the sample data; make the landing copy describe the local / target network honestly |
-| 6 | Medium: demo gap | Migration page "Sign release" | EIP-712 release signing works only with MetaMask; with local test wallets the approver cannot sign from the UI, so a local demo cannot complete step 5 in the browser | Sign `typedData` from `GET /chain/migrations/:id/release-approval` with the local wallet (`wallet.signTypedData(domain, types, message)`), as the On-chain escrow page already does for transactions |
-| 7 | Low | `index.html` | Google Fonts are blocked by the API's CSP (`font-src 'self'`); the system fallback is used | Self-host the fonts under `frontend/` |
-| 8 | Low: security | `api()` stores the JWT in `localStorage` | Readable by any injected script until it expires, across tabs | Prefer `sessionStorage` (the previous client did), or document the trade-off |
+| 3 | **Fixed 2026-12-05** (was Medium: misleading pictures) | guided demo step panel | The prototype step image (`cards/s*.webp`, with prototype project names) was shown next to the run's real projects | Removed from the guided demo. The landing page keeps the images; it is labelled illustrative |
+| 4 | **Fixed 2026-12-05** (was Medium) | `app.js`, `index.html` | Fixed "Polygon Amoy" text | The commitment page reads the network from the journey or `GET /chain/config`; the header chip starts as "Chain" and shows `chainName`; the landing says the contracts are tested on local Hardhat and Amoy is the target, not deployed |
+| 5 | **Fixed 2026-12-05** (was Medium) | `app.js` prototype data | Sample records, fake hashes and the prototype page definitions that the live layer replaced | Deleted: the arrays start empty and are filled from the API; 31 superseded page/handler definitions and the helpers only they used were removed (`app.js` 1,190 → 954 lines) |
+| 6 | **Fixed 2026-12-05** (was Medium: demo gap) | Migration page "Sign release" | Only MetaMask could sign the EIP-712 release | A local test wallet now signs in the browser (`ethers.Wallet.signTypedData`); MetaMask is asked to switch to the configured chain first (`NexoraWallet.signTypedData`) |
+| 7 | **Fixed 2026-12-05** (was Low) | `index.html` | Google Fonts were blocked by the CSP | No web fonts: system font stacks (`--sans`, `--mono`), no third-party request |
+| 8 | **Fixed 2026-12-05** (was Low: security) | session token | The JWT was in `localStorage` | `sessionStorage`; an old `localStorage` copy is deleted on load |
 
 ## What each PS-BLK-01 stage needs on screen
 

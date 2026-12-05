@@ -1,0 +1,48 @@
+{
+  "$schema": "../backend/node_modules/oxlint/configuration_schema.json",
+  "ignorePatterns": [
+    "dist/**",
+    "vendor/**"
+  ],
+  "env": {
+    "browser": true,
+    "es2022": true
+  },
+  "globals": {
+    "ethers": "readonly",
+    "NexoraWallet": "readonly",
+    "NexoraFormat": "readonly"
+  },
+  "categories": {
+    "correctness": "error"
+  },
+  "rules": {
+    "no-unused-vars": "error",
+    "no-unused-expressions": [
+      "error",
+      {
+        "allowShortCircuit": true,
+        "allowTernary": true
+      }
+    ],
+    "no-undef": "error",
+    "no-shadow-restricted-names": "error",
+    "eqeqeq": [
+      "error",
+      "smart"
+    ]
+  },
+  "overrides": [
+    {
+      "files": [
+        "server.mjs",
+        "scripts/**",
+        "test/**"
+      ],
+      "env": {
+        "node": true,
+        "browser": false
+      }
+    }
+  ]
+}
