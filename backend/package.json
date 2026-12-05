@@ -17,6 +17,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:cov": "vitest run --coverage",
+    "test:cov:all": "vitest run --coverage --reporter=blob --outputFile=.vitest-reports/unit.json && vitest run --config ./vitest.config.e2e.ts --coverage --reporter=blob --outputFile=.vitest-reports/e2e.json && vitest run --mergeReports=.vitest-reports --coverage",
     "test:debug": "vitest --inspect-brk --no-file-parallelism",
     "pretest:e2e": "prisma generate",
     "test:e2e": "vitest run --config ./vitest.config.e2e.ts",

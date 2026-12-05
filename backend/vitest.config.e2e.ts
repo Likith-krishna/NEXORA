@@ -26,6 +26,12 @@ export default defineConfig({
     // Suites share one database; run files one at a time.
     fileParallelism: false,
     testTimeout: 30000,
+    // Same coverage scope as vitest.config.ts so test:cov:all can merge them.
+    coverage: {
+      provider: 'v8',
+      include: ['src/**/*.ts'],
+      exclude: ['src/generated/**', 'src/**/*.spec.ts'],
+    },
     hookTimeout: 60000,
   },
 });
