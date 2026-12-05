@@ -341,6 +341,8 @@ neither duplicate nor circular execution is possible.
 - Event page: verification status and "Verify now".
 - A wallet transaction is shown as pending with its hash, then mined, and only
   as confirmed once the backend listener has recorded it from a final block.
+- Wallet connection, network switching, error messages and the transaction
+  lifecycle are in `frontend/wallet.js`; see [wallet.md](wallet.md).
 
 ## Running locally against Hardhat
 

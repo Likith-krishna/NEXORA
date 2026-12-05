@@ -66,7 +66,7 @@ server with a clear error.
 | `CHAIN_FINALITY` | no | `finalized` | `finalized` or a number of confirmations; only final blocks are processed |
 | `CHAIN_POLL_INTERVAL_MS` | no | `15000` | Listener/relayer interval; `0` disables the background loop |
 | `CHAIN_LOG_BLOCK_RANGE` | no | `2000` | Max blocks per `eth_getLogs` |
-| `CHAIN_PUBLIC_RPC_URL` | no | Amoy public RPC on 80002 | RPC offered to wallets that do not know the chain |
+| `CHAIN_PUBLIC_RPC_URL` | no | Amoy public RPC on 80002 | RPC offered to wallets that do not know the chain, and used by the browser for reads. Sent to browsers and added (origin only) to the CSP `connect-src`: use a public, keyless URL |
 | `CHAIN_EXPLORER_URL` | no | Amoy Polygonscan on 80002 | Explorer used for transaction links |
 | `ORACLE_PRIVATE_KEY` | no | — | **Secret.** Event oracle; must hold `TRIGGER_ROLE` and no admin role. Without it, no oracle triggers |
 | `RELAYER_PRIVATE_KEY` | no | — | **Secret.** Submits `triggerByParent` and releases; must hold no role. Must differ from the oracle key in production |

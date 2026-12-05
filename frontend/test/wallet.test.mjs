@@ -182,6 +182,10 @@ test('wallet button states', () => {
   assert.equal(W.buttonState(ok).label, 'Connected: 0x1111…1111');
   assert.equal(W.buttonState({ ...ok, chainId: 1 }).label, 'Wrong Network');
   assert.equal(W.buttonState({ ...ok, account: B }).label, 'Wrong Account');
+  // Locked or disconnected MetaMask, once the wallet has answered; not while the page is still asking.
+  assert.equal(W.buttonState({ ...ok, account: null, accountsKnown: true }).label, 'Wallet Locked');
+  assert.equal(W.buttonState({ ...ok, account: null }).kind, 'connected');
+  assert.equal(W.buttonState({ ...ok, account: null, accountsKnown: true, available: false }).kind, 'connected');
   // A local test wallet has no MetaMask state to compare.
   assert.equal(W.buttonState({ ...ok, account: B, chainId: 1, localWallet: true }).kind, 'connected');
 });
@@ -198,6 +202,13 @@ test('error classification: rejection, gas, allowance, balance, revert', () => {
   assert.equal(revert.kind, 'reverted');
   assert.match(revert.message, /NotOwner/);
   assert.equal(k({ code: 'NETWORK_ERROR' }), 'wrong_network');
+  // Hardhat's wording, wrapped by ethers as UNKNOWN_ERROR (seen in the browser check).
+  const hh = "Sender doesn't have enough funds to send tx. The max upfront cost is: 470445217345590 and the sender's balance is: 0.";
+  assert.equal(k({ code: 'UNKNOWN_ERROR', shortMessage: 'could not coalesce error', error: { code: -32000, message: hh } }), 'insufficient_funds');
+  // Unrecognised errors show the node's message, not ethers' wrapper, capped.
+  const u = W.classifyError({ code: 'UNKNOWN_ERROR', shortMessage: 'could not coalesce error', error: { message: 'nonce too low' } });
+  assert.deepEqual({ ...u }, { kind: 'unknown', message: 'nonce too low' });
+  assert.ok(W.classifyError(new Error('x'.repeat(2000))).message.length <= 300);
 });
 
 test('explorer links only for an https explorer and well-formed values', () => {
@@ -230,6 +241,20 @@ test('deposit transaction: estimate → sign → pending → confirmed, success 
   assert.equal(r.status, 1);
   assert.deepEqual(states.map((s) => s[0]), ['estimating', 'signing', 'pending', 'confirmed']);
   assert.equal(states[2][1], HASH);
+  assert.equal(states[3][1], HASH);
+});
+
+test('a confirmed transaction reports at least one confirmation, even from a lagging provider', async () => {
+  for (const reported of [async () => 0, async () => -1, undefined, 3]) {
+    const states = [];
+    await W.createTxRunner().run('approve:c1', {
+      send: async () => tx({ status: 1, blockNumber: 9, confirmations: reported }),
+      onState: (s, info) => states.push([s, info]),
+    });
+    const [, info] = states.find(([s]) => s === 'confirmed');
+    assert.equal(info.blockNumber, 9);
+    assert.equal(info.confirmations, reported === 3 ? 3 : 1);
+  }
 });
 
 test('a failing gas estimate (e.g. missing allowance) stops before the wallet prompt', async () => {

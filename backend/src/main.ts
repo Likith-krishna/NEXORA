@@ -26,6 +26,10 @@ async function bootstrap(): Promise<void> {
   applyHttpSecurity(app, {
     CORS_ORIGINS: config.get('CORS_ORIGINS', { infer: true }),
     TRUST_PROXY: config.get('TRUST_PROXY', { infer: true }),
+    // Browsers read the chain through the published public RPC URL.
+    publicRpcUrl: config.get('CHAIN', { infer: true }).enabled
+      ? config.get('CHAIN', { infer: true }).publicRpcUrl
+      : null,
   });
   // Single-container deployments serve the built frontend from here.
   const staticDir = process.env['STATIC_DIR']?.trim() || undefined;
@@ -35,7 +39,10 @@ async function bootstrap(): Promise<void> {
   app.enableShutdownHooks();
 
   await app.listen(port);
-  Logger.log(`NEXORA API listening on http://localhost:${port}/${prefix}`, 'Bootstrap');
+  Logger.log(
+    `NEXORA API listening on http://localhost:${port}/${prefix}`,
+    'Bootstrap',
+  );
 }
 
 await bootstrap();

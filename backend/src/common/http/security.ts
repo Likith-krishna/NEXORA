@@ -12,7 +12,9 @@ interface ResponseLike {
 interface ExpressLike {
   disable(setting: string): void;
   set(setting: string, value: unknown): void;
-  use(handler: (req: RequestLike, res: ResponseLike, next: () => void) => void): void;
+  use(
+    handler: (req: RequestLike, res: ResponseLike, next: () => void) => void,
+  ): void;
 }
 
 /**
@@ -37,7 +39,32 @@ export const CONTENT_SECURITY_POLICY = [
   "frame-ancestors 'none'",
 ].join('; ');
 
-export const PERMISSIONS_POLICY = 'camera=(), microphone=(), geolocation=(), payment=(), usb=()';
+/**
+ * The policy with one extra `connect-src` origin: the public JSON-RPC URL the
+ * server publishes to browsers (CHAIN_PUBLIC_RPC_URL, never CHAIN_RPC_URL).
+ * The client reads balances through it, and local test wallets send through
+ * it. MetaMask's own RPC traffic is not subject to the page's CSP. Only the
+ * URL's origin is added, and only for an http(s) URL; anything else leaves
+ * the base policy unchanged.
+ */
+export function contentSecurityPolicy(publicRpcUrl?: string | null): string {
+  let origin: string | null = null;
+  try {
+    const u = publicRpcUrl ? new URL(publicRpcUrl) : null;
+    if (u && (u.protocol === 'https:' || u.protocol === 'http:'))
+      origin = u.origin;
+  } catch {
+    origin = null;
+  }
+  if (!origin) return CONTENT_SECURITY_POLICY;
+  return CONTENT_SECURITY_POLICY.replace(
+    "connect-src 'self'",
+    `connect-src 'self' ${origin}`,
+  );
+}
+
+export const PERMISSIONS_POLICY =
+  'camera=(), microphone=(), geolocation=(), payment=(), usb=()';
 
 /** Two years, as hstspreload.org recommends; sent only on HTTPS responses. */
 export const STRICT_TRANSPORT_SECURITY = 'max-age=63072000; includeSubDomains';
@@ -47,12 +74,18 @@ export const STRICT_TRANSPORT_SECURITY = 'max-age=63072000; includeSubDomains';
  * origins, methods and headers; no cookies), security headers and an opt-in
  * trust-proxy setting so rate limits and the HTTPS check see the real client.
  */
-export function applyHttpSecurity(app: INestApplication, env: Pick<EnvironmentVariables, 'CORS_ORIGINS' | 'TRUST_PROXY'>): void {
+export function applyHttpSecurity(
+  app: INestApplication,
+  env: Pick<EnvironmentVariables, 'CORS_ORIGINS' | 'TRUST_PROXY'> & {
+    publicRpcUrl?: string | null;
+  },
+): void {
   const http = app.getHttpAdapter().getInstance() as ExpressLike;
+  const csp = contentSecurityPolicy(env.publicRpcUrl);
   http.disable('x-powered-by');
   if (env.TRUST_PROXY) http.set('trust proxy', 1);
   http.use((req, res, next) => {
-    res.setHeader('Content-Security-Policy', CONTENT_SECURITY_POLICY);
+    res.setHeader('Content-Security-Policy', csp);
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Referrer-Policy', 'no-referrer');
@@ -63,7 +96,8 @@ export function applyHttpSecurity(app: INestApplication, env: Pick<EnvironmentVa
     // req.secure is true for a direct TLS connection, or, with TRUST_PROXY, when
     // the proxy (Cloud Run's front end) says the client used HTTPS. Browsers
     // ignore HSTS over plain HTTP, and local development stays on HTTP.
-    if (req.secure) res.setHeader('Strict-Transport-Security', STRICT_TRANSPORT_SECURITY);
+    if (req.secure)
+      res.setHeader('Strict-Transport-Security', STRICT_TRANSPORT_SECURITY);
     next();
   });
   app.enableCors({

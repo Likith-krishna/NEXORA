@@ -64,7 +64,12 @@ now carries:
   This means no inline script, no inline `<style>`, no third-party origin and
   no framing. The web client re-applies its inline `style=""` attributes through
   the CSSOM (`element.style`), which `style-src` does not restrict. The wallet is reached through the injected provider,
-  not the network.
+  not the network. With chain mode on, the origin (only) of
+  `CHAIN_PUBLIC_RPC_URL` is added to `connect-src` (`contentSecurityPolicy()` in
+  `backend/src/common/http/security.ts`), because the browser reads balances
+  through it and local test wallets send through it; a non-http(s) or invalid
+  URL leaves the base policy unchanged. Without this, those reads failed with
+  "Failed to fetch".
 - `Strict-Transport-Security: max-age=63072000; includeSubDomains`, only when
   the request arrived over HTTPS. Behind Cloud Run that is judged from
   `X-Forwarded-Proto`, and only with `TRUST_PROXY=true`, so a client cannot

@@ -116,7 +116,7 @@
     if (code === 4902) return { kind: 'unknown_chain', message: 'This network is not configured in your wallet.' };
     if (code === 4100)
       return { kind: 'locked', message: 'Your wallet has not authorised NEXORA for this account. Unlock MetaMask and connect again.' };
-    if (code === 'INSUFFICIENT_FUNDS' || /insufficient funds/i.test(text))
+    if (code === 'INSUFFICIENT_FUNDS' || /insufficient funds|(doesn't|does not) have enough funds/i.test(text))
       return { kind: 'insufficient_funds', message: 'Not enough native token in your wallet to pay for gas.' };
     if (/ERC20InsufficientAllowance|insufficient allowance/i.test(text))
       return {
@@ -132,7 +132,16 @@
         kind: 'reverted',
         message: 'The contract refused the call' + (e.reason ? `: ${e.reason}` : e.shortMessage ? ` (${e.shortMessage})` : '.'),
       };
-    return { kind: 'unknown', message: text || 'Wallet request failed.' };
+    // Otherwise the most specific message (the node's, not ethers' wrapper), kept short.
+    const specific =
+      (e && e.info && e.info.error && e.info.error.message) ||
+      (e && e.error && e.error.message) ||
+      (e && e.reason) ||
+      (e && e.shortMessage) ||
+      (e && e.message) ||
+      (typeof e === 'string' ? e : '');
+    const msg = String(specific || 'Wallet request failed.');
+    return { kind: 'unknown', message: msg.length > 300 ? msg.slice(0, 297) + '…' : msg };
   }
 
   /** Rethrows any error as a WalletError with a classified kind and message. */
@@ -256,6 +265,10 @@
     if (s.status === 'connecting') return { kind: 'connecting', label: 'Connecting…' };
     if (s.status === 'failed' && !s.sessionAddress) return { kind: 'failed', label: 'Connection Failed' };
     if (!s.sessionAddress) return { kind: 'disconnected', label: 'Connect Wallet' };
+    // accountsKnown: the wallet has answered eth_accounts (or sent accountsChanged)
+    // since the page loaded, so an empty list means locked, not "not asked yet".
+    if (!s.localWallet && s.available && s.accountsKnown && !s.account)
+      return { kind: 'locked', label: 'Wallet Locked', title: 'MetaMask is locked or not connected to NEXORA. Click to reconnect.' };
     if (!s.localWallet && s.account) {
       if (!sameAddress(s.account, s.sessionAddress))
         return { kind: 'mismatch', label: 'Wrong Account', title: `MetaMask is on ${shortAddr(s.account)}; you signed in as ${shortAddr(s.sessionAddress)}.` };
@@ -317,8 +330,11 @@
         if (!receipt) throw new WalletError('provider', `No receipt for ${hash}; check the explorer before retrying.`);
         if (receipt.status !== 1)
           throw new WalletError('reverted', `The transaction ${shortAddr(hash)} reverted on-chain.`);
-        const confirmations =
-          typeof receipt.confirmations === 'function' ? await receipt.confirmations() : receipt.confirmations ?? 1;
+        // A mined receipt has at least one confirmation; a provider whose
+        // cached block number lags the receipt would otherwise report 0.
+        const reported =
+          typeof receipt.confirmations === 'function' ? await receipt.confirmations() : receipt.confirmations;
+        const confirmations = Math.max(1, Number(reported) || 0);
         onState('confirmed', { hash, blockNumber: receipt.blockNumber, confirmations });
         return receipt;
       } catch (e) {

@@ -70,6 +70,16 @@ After deployment, move admin rights to a multisig:
    on both contracts;
 2. then `renounceRole` from the deployer.
 
+## Using a deployment from the web client
+
+The backend reads the addresses from `backend/.env` (`COMMITMENT_REGISTRY_ADDRESS`,
+`ESCROW_MANAGER_ADDRESS`, `TEST_TOKEN_ADDRESS`, copied from
+`deployments/<network>.json`) and publishes them to the browser through
+`GET /api/chain/config`; the frontend has no hardcoded addresses. The browser
+uses the ABIs in `frontend/vendor/abi/`; after changing a contract interface,
+run `npm run abi` and copy `abi/<Contract>.json` there (the three files are in
+sync with `abi/` today). See [docs/wallet.md](../docs/wallet.md).
+
 ## Credentials
 
 The `amoy` network reads `POLYGON_AMOY_RPC_URL` and `AMOY_DEPLOYER_PRIVATE_KEY`

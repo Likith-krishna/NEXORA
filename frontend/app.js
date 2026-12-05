@@ -639,7 +639,7 @@ const baseImpact=impactTable;
 const API=(window.NEXORA_API_URL||(['5173','8765'].includes(location.port)?`${location.protocol}//${location.hostname}:4000/api`:'/api')).replace(/\/+$/,'');
 let AUTH=localStorage.getItem('nexora.token');
 /* wallet state (frontend/wallet.js): the browser wallet's account and network, and the server's chain config */
-const WS={available:false,status:'idle',account:null,chainId:null,expected:null,err:null};let WSTOP=()=>{},CHAINCFG=null;
+const WS={available:false,status:'idle',account:null,known:false,chainId:null,expected:null,err:null};let WSTOP=()=>{},CHAINCFG=null;
 /* The API serves this app with style-src 'self', which ignores inline style="" attributes.
    Re-applying them through the CSSOM (element.style) is allowed, so markup keeps its layout. */
 const applyStyles=n=>{if(n.nodeType!==1)return;const one=el=>{const s=el.getAttribute('style');if(s&&el.__sty!==s){el.style.cssText=s;el.__sty=el.getAttribute('style')}};if(n.hasAttribute('style'))one(n);n.querySelectorAll('[style]').forEach(one)};
@@ -678,7 +678,7 @@ openSignIn=function(){const keys=devKeys();const eth=NexoraWallet.getProvider(wi
   try{const addr=await getAddr();step(0);const n=await POST('/auth/nonce',{walletAddress:addr});step(1);const sig=await sign(n.message,addr);step(2);
    const v=await POST('/auth/verify',{walletAddress:addr,nonce:n.nonce,signature:sig});AUTH=v.accessToken;localStorage.setItem('nexora.token',AUTH);await loadMe();WS.status='idle';step(3);closeModal();toast('Signed in as '+user.address);dirty=true;render()}
   catch(e){const m=ocMsg(e).message;$('#sierr').textContent=m;if(WS.status==='connecting'){WS.status='failed';WS.err=m;syncUser()}btn.disabled=false;btn.textContent=t}};
- $('#mm')&&($('#mm').onclick=()=>flow($('#mm'),async()=>{WS.status='connecting';WS.err=null;syncUser();const a=await NexoraWallet.connect(eth);WS.account=a;WS.chainId=await NexoraWallet.readChainId(eth).catch(()=>null);return a},(m,a)=>eth.request({method:'personal_sign',params:[m,a]}).catch(e=>{throw NexoraWallet.toWalletError(e)})));
+ $('#mm')&&($('#mm').onclick=()=>flow($('#mm'),async()=>{WS.status='connecting';WS.err=null;syncUser();const a=await NexoraWallet.connect(eth);WS.account=a;WS.known=true;WS.chainId=await NexoraWallet.readChainId(eth).catch(()=>null);return a},(m,a)=>eth.request({method:'personal_sign',params:[m,a]}).catch(e=>{throw NexoraWallet.toWalletError(e)})));
  $('#dw')&&($('#dw').onclick=()=>flow($('#dw'),async()=>{if(!window.ethers)throw new Error('The wallet library (vendor/ethers.umd.min.js) did not load.');let ks=devKeys(),v=$('#dwsel').value;
    if(v==='new'){const w=ethers.Wallet.createRandom();ks.push({k:w.privateKey,a:w.address});localStorage.setItem('nexora.devWallets',JSON.stringify(ks));v=String(ks.length-1)}
    flow.w=new ethers.Wallet(ks[+v].k);return flow.w.address},m=>flow.w.signMessage(m)))};
@@ -986,7 +986,7 @@ V.health.after=()=>{const probe=async i=>{const s=$('#hs'+i);s.innerHTML='<span 
   if(i===0){$('#kapi').textContent=st?human(body.status||'ok'):'Down';$('#kdb').textContent=body.database?(body.database.reachable?'Reachable':body.database.configured?'Unreachable':'Not configured'):'—';const u=body.uptimeSeconds;$('#kup').textContent=u==null?'—':u<3600?Math.round(u/60)+' min':(u/3600).toFixed(1)+' h'}};
  $$('[data-probe]').forEach(b=>b.onclick=()=>probe(+b.dataset.probe));$('#hall').onclick=()=>[0,1,2].forEach(probe);[0,1,2].forEach(probe)};
 
-syncUser=function(){const b=$('#walletBtn'),s=NexoraWallet.buttonState({available:WS.available,status:WS.status,account:WS.account,chainId:WS.chainId,expectedChainId:WS.expected,sessionAddress:user?.full,localWallet:!!(user&&devKeyFor(user.full))});b.textContent=s.label;b.title=s.title||(s.kind==='failed'&&WS.err?WS.err:'');b.dataset.state=s.kind;b.classList.toggle('mono',s.kind==='connected');const u=N.filter(n=>!n.read).length;$('#ncount').textContent=user&&u?u:''};
+syncUser=function(){const b=$('#walletBtn'),s=NexoraWallet.buttonState({available:WS.available,status:WS.status,account:WS.account,accountsKnown:WS.known,chainId:WS.chainId,expectedChainId:WS.expected,sessionAddress:user?.full,localWallet:!!(user&&devKeyFor(user.full))});b.textContent=s.label;b.title=s.title||(s.kind==='failed'&&WS.err?WS.err:'');b.dataset.state=s.kind;b.classList.toggle('mono',s.kind==='connected');const u=N.filter(n=>!n.read).length;$('#ncount').textContent=user&&u?u:''};
 /* start empty: the sample records above are replaced by API data on the first load */
 [P,D,C,E,PR,X,ES,N,AU].forEach(a=>a.length=0);Object.keys(RISK).forEach(k=>delete RISK[k]);
 
@@ -1167,20 +1167,21 @@ async function walletSummaryInto(sel){if(!$(sel)||!user)return;const dk=devKeyFo
 /* wallet events: silent reconnect after a refresh (eth_accounts, no prompt), account and network switches, lock and disconnect */
 const onWalletPage=()=>/^#(onchain-|profile$|chain$)/.test(location.hash);
 function walletEvents(eth){WSTOP();WS.available=!!eth;syncUser();if(!eth)return;
- NexoraWallet.connect(eth,{prompt:false}).then(a=>{WS.account=a;return NexoraWallet.readChainId(eth)}).then(id=>{WS.chainId=id;syncUser()}).catch(()=>{});
+ NexoraWallet.connect(eth,{prompt:false}).then(a=>{WS.account=a;WS.known=true;return NexoraWallet.readChainId(eth)},e=>{if(e&&e.kind==='locked'){WS.account=null;WS.known=true}throw e}).then(id=>{WS.chainId=id;syncUser()}).catch(()=>{});
  WSTOP=NexoraWallet.watch(eth,{
-  onAccounts:a=>{WS.account=a[0]||null;syncUser();if(!user||devKeyFor(user.full))return;
+  onAccounts:a=>{WS.account=a[0]||null;WS.known=true;syncUser();if(!user||devKeyFor(user.full))return;
    if(!WS.account)toast('MetaMask is locked or no longer connected to NEXORA. You stay signed in; wallet actions need MetaMask again.');
    else if(!NexoraWallet.sameAddress(WS.account,user.full))toast(`MetaMask switched to ${sa(WS.account)}. Switch back to ${user.address}, or sign out and sign in with the new account.`);
    if(onWalletPage()){dirty=true;render()}},
   onChain:id=>{WS.chainId=id;syncUser();if(onWalletPage()){dirty=true;render()}},
-  onDisconnect:()=>{WS.account=null;syncUser()}})}
+  onDisconnect:()=>{WS.account=null;WS.known=true;syncUser()}})}
 NexoraWallet.onProviderReady(window,walletEvents);
 addEventListener('pagehide',()=>WSTOP());
 
 buildLanding();
 $('#walletBtn').onclick=()=>{if(!user)return openSignIn();const eth=NexoraWallet.getProvider(window);
  if($('#walletBtn').dataset.state==='wrong_network'&&eth&&CHAINCFG)return NexoraWallet.ensureChain(eth,CHAINCFG).then(id=>{WS.chainId=id;syncUser();if(onWalletPage()){dirty=true;render()}},e=>toast(ocMsg(e).message));
+ if($('#walletBtn').dataset.state==='locked'&&eth)return NexoraWallet.connect(eth).then(a=>{WS.account=a;WS.known=true;syncUser();if(onWalletPage()){dirty=true;render()}},e=>toast(ocMsg(e).message));
  location.hash='profile'};
 $('#modal').onclick=e=>{if(e.target.id==='modal')closeModal()};
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeModal()});

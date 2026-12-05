@@ -5,6 +5,7 @@ import request from 'supertest';
 import {
   applyHttpSecurity,
   CONTENT_SECURITY_POLICY,
+  contentSecurityPolicy,
   STRICT_TRANSPORT_SECURITY,
 } from './security.js';
 
@@ -20,8 +21,13 @@ class PingController {
 class PingModule {}
 
 async function createApp(trustProxy: boolean) {
-  const app = await NestFactory.create<NestExpressApplication>(PingModule, { logger: false });
-  applyHttpSecurity(app, { CORS_ORIGINS: ['https://app.example'], TRUST_PROXY: trustProxy });
+  const app = await NestFactory.create<NestExpressApplication>(PingModule, {
+    logger: false,
+  });
+  applyHttpSecurity(app, {
+    CORS_ORIGINS: ['https://app.example'],
+    TRUST_PROXY: trustProxy,
+  });
   await app.init();
   return app;
 }
@@ -41,7 +47,9 @@ describe('applyHttpSecurity', () => {
 
   it('sends the security headers on every response', async () => {
     const res = await request(trusted.getHttpServer()).get('/ping').expect(200);
-    expect(res.headers['content-security-policy']).toBe(CONTENT_SECURITY_POLICY);
+    expect(res.headers['content-security-policy']).toBe(
+      CONTENT_SECURITY_POLICY,
+    );
     expect(res.headers['x-content-type-options']).toBe('nosniff');
     expect(res.headers['x-frame-options']).toBe('DENY');
     expect(res.headers['referrer-policy']).toBe('no-referrer');
@@ -51,8 +59,12 @@ describe('applyHttpSecurity', () => {
     expect(res.headers['cache-control']).toBe('no-store');
     expect(res.headers['x-powered-by']).toBeUndefined();
     // Error responses carry them too.
-    const missing = await request(trusted.getHttpServer()).get('/nope').expect(404);
-    expect(missing.headers['content-security-policy']).toBe(CONTENT_SECURITY_POLICY);
+    const missing = await request(trusted.getHttpServer())
+      .get('/nope')
+      .expect(404);
+    expect(missing.headers['content-security-policy']).toBe(
+      CONTENT_SECURITY_POLICY,
+    );
   });
 
   it('allows no script, style or connection outside its own origin, and no framing', () => {
@@ -71,15 +83,61 @@ describe('applyHttpSecurity', () => {
     expect(CONTENT_SECURITY_POLICY).not.toContain('unsafe-');
   });
 
-  it('sends HSTS only when the trusted proxy reports HTTPS', async () => {
-    const https = await request(trusted.getHttpServer()).get('/ping').set('X-Forwarded-Proto', 'https');
-    expect(https.headers['strict-transport-security']).toBe(STRICT_TRANSPORT_SECURITY);
+  it('adds only the origin of the published public RPC URL to connect-src', async () => {
+    const withRpc = contentSecurityPolicy(
+      'https://rpc-amoy.polygon.technology/some/path?key=x',
+    );
+    expect(withRpc).toContain(
+      "connect-src 'self' https://rpc-amoy.polygon.technology;",
+    );
+    expect(withRpc).not.toContain('/some/path');
+    // Everything else is the base policy.
+    expect(withRpc.replace(' https://rpc-amoy.polygon.technology', '')).toBe(
+      CONTENT_SECURITY_POLICY,
+    );
+    for (const bad of [
+      undefined,
+      null,
+      '',
+      'not a url',
+      'javascript:alert(1)',
+      'wss://rpc.example',
+    ])
+      expect(contentSecurityPolicy(bad)).toBe(CONTENT_SECURITY_POLICY);
 
-    const http = await request(trusted.getHttpServer()).get('/ping').set('X-Forwarded-Proto', 'http');
+    const app = await NestFactory.create<NestExpressApplication>(PingModule, {
+      logger: false,
+    });
+    applyHttpSecurity(app, {
+      CORS_ORIGINS: [],
+      TRUST_PROXY: false,
+      publicRpcUrl: 'http://127.0.0.1:8545',
+    });
+    await app.init();
+    const res = await request(app.getHttpServer()).get('/ping');
+    expect(res.headers['content-security-policy']).toContain(
+      "connect-src 'self' http://127.0.0.1:8545;",
+    );
+    await app.close();
+  });
+
+  it('sends HSTS only when the trusted proxy reports HTTPS', async () => {
+    const https = await request(trusted.getHttpServer())
+      .get('/ping')
+      .set('X-Forwarded-Proto', 'https');
+    expect(https.headers['strict-transport-security']).toBe(
+      STRICT_TRANSPORT_SECURITY,
+    );
+
+    const http = await request(trusted.getHttpServer())
+      .get('/ping')
+      .set('X-Forwarded-Proto', 'http');
     expect(http.headers['strict-transport-security']).toBeUndefined();
 
     // Without TRUST_PROXY a client cannot claim HTTPS through the header.
-    const spoofed = await request(untrusted.getHttpServer()).get('/ping').set('X-Forwarded-Proto', 'https');
+    const spoofed = await request(untrusted.getHttpServer())
+      .get('/ping')
+      .set('X-Forwarded-Proto', 'https');
     expect(spoofed.headers['strict-transport-security']).toBeUndefined();
   });
 
@@ -88,7 +146,9 @@ describe('applyHttpSecurity', () => {
       .options('/ping')
       .set('Origin', 'https://app.example')
       .set('Access-Control-Request-Method', 'GET');
-    expect(good.headers['access-control-allow-origin']).toBe('https://app.example');
+    expect(good.headers['access-control-allow-origin']).toBe(
+      'https://app.example',
+    );
     expect(good.headers['access-control-allow-credentials']).toBeUndefined();
     const bad = await request(trusted.getHttpServer())
       .options('/ping')

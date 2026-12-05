@@ -43,7 +43,7 @@ reads and writes the REST API through one client (`api()` in `app.js`). See
 | Project Registry | `#projects`, `#project-<id>` | Register projects, maintainers, repository proof, webhooks |
 | Dependency Graph | `#graph` | Upstream/downstream graph (SVG) with version ranges |
 | Commitment Studio | `#commitments`, `#commitment-<id>` | WHEN / IF / THEN commitments, lifecycle, funding, audit |
-| On-chain escrow | `#onchain-<commitment id>` | Register, fund, activate, cancel, refund with the sponsor's wallet |
+| On-chain escrow | `#onchain-<commitment id>` | Register, fund, activate, cancel, refund with the sponsor's wallet (lifecycle in `frontend/wallet.js`, see [wallet.md](wallet.md)) |
 | Journey | `#journey-<commitment id>` | Event → commitment → PR → approval → payment → reaction, with provenance |
 | Escrow Ledger | `#escrow` | Deposits, releases and refunds |
 | Risk Radar | `#risk` | Backend risk score and its factors |

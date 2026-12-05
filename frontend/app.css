@@ -183,4 +183,4 @@ details>summary{cursor:pointer;font-weight:600;font-size:14px;margin-bottom:8px}
 @media(max-width:900px){.dm{grid-template-columns:1fr}.stepper{position:static;grid-template-columns:repeat(2,minmax(0,1fr))}.stats4{grid-template-columns:repeat(2,minmax(0,1fr))}.jn{margin-left:4px;padding-left:16px}}
 
 /* wallet button states (wallet.js buttonState): wrong network, wrong account, failed connection */
-#walletBtn[data-state="wrong_network"],#walletBtn[data-state="mismatch"],#walletBtn[data-state="failed"]{border-color:var(--bad);color:var(--bad)}
+#walletBtn[data-state="wrong_network"],#walletBtn[data-state="mismatch"],#walletBtn[data-state="failed"],#walletBtn[data-state="locked"]{border-color:var(--bad);color:var(--bad)}

@@ -32,6 +32,12 @@ Conventions
 | POST | `/auth/nonce` | public | `{ walletAddress }` → one-time `{ nonce, message, expiresAt, domain, chainId }`. The message follows EIP-4361 and is bound to `AUTH_DOMAIN`/`AUTH_URI`. At most 5 open challenges per wallet |
 | POST | `/auth/verify` | public | `{ walletAddress, nonce, signature }` (EIP-191 signature of `message`) → `{ accessToken, tokenType, expiresAt, user }`. Unknown fields (e.g. `role`) → 400; a browser `Origin` not in `CORS_ORIGINS` → 403 |
 | GET | `/auth/me` | user | Current user with maintainerships |
+
+The web client runs this flow with MetaMask (`personal_sign`) or, on localhost,
+a local test wallet; see [wallet.md](wallet.md). A signature by any key other
+than `walletAddress` → 401 and leaves the nonce usable by its owner; a
+malformed signature → 400.
+
 | GET / PATCH | `/users/me` | user | Profile (`displayName`, `githubUsername`, `email`) |
 | GET | `/users/:id` | user | Public profile |
 | PATCH | `/users/:id/role` | **ADMIN** | `{ role: USER \| ADMIN }` |
