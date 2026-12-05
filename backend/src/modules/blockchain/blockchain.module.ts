@@ -13,10 +13,13 @@ import { ChainListenerService } from './chain-listener.service.js';
 import { ChainRelayerService } from './chain-relayer.service.js';
 import { ChainSchedulerService } from './chain-scheduler.service.js';
 import { ChainTxSenderService } from './chain-tx-sender.service.js';
+import { EscrowEventHandlers } from './escrow-event-handlers.service.js';
 import { EventVerificationService } from './event-verification.service.js';
 import { FaucetService } from './faucet.service.js';
+import { MilestoneEventHandlers } from './milestone-event-handlers.service.js';
 import { OnchainCommitmentsService } from './onchain-commitments.service.js';
 import { RegistrationVerifierService } from './registration-verifier.service.js';
+import { RegistryEventHandlers } from './registry-event-handlers.service.js';
 
 /**
  * BlockchainModule — reads CommitmentRegistry / EscrowManager events from
@@ -39,6 +42,9 @@ import { RegistrationVerifierService } from './registration-verifier.service.js'
   controllers: [BlockchainController],
   providers: [
     ChainEventHandlersService,
+    RegistryEventHandlers,
+    EscrowEventHandlers,
+    MilestoneEventHandlers,
     ChainListenerService,
     ChainRelayerService,
     ChainSchedulerService,
