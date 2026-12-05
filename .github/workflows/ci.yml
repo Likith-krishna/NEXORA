@@ -1,0 +1,99 @@
+# Continuous integration for NEXORA: contracts, backend (lint, typecheck,
+# unit and e2e against a throwaway PostgreSQL), and the static frontend checks.
+# No deploy steps and no secrets: every value below is a test-only value.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contracts:
+    name: Contracts (Hardhat)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: blockchain
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: blockchain/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+
+  backend:
+    name: Backend (lint, typecheck, unit, e2e)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: nexora
+          POSTGRES_PASSWORD: nexora_local
+          POSTGRES_DB: nexora_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U nexora -d nexora_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # Throwaway CI database (name must contain "test"; see test/global-setup.ts).
+      TEST_DATABASE_URL: postgresql://nexora:nexora_local@localhost:5432/nexora_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            blockchain/package-lock.json
+            backend/package-lock.json
+      # The blockchain e2e suites start `hardhat node` and deploy the contracts
+      # from blockchain/artifacts, so the contracts are installed and built first.
+      - name: Install and build contracts
+        working-directory: blockchain
+        run: |
+          npm ci
+          npm run build
+      - name: Install backend
+        working-directory: backend
+        run: npm ci
+      - name: Generate Prisma client
+        working-directory: backend
+        run: npm run prisma:generate
+      - name: Lint
+        working-directory: backend
+        run: npm run lint
+      - name: Typecheck
+        working-directory: backend
+        run: npm run typecheck
+      - name: Unit tests
+        working-directory: backend
+        run: npm test
+      - name: e2e tests (includes the PS-BLK-01 acceptance suite)
+        working-directory: backend
+        run: npm run test:e2e
+
+  frontend:
+    name: Frontend checks and API contract
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm run test:frontend
+      - run: npm run api:contract
