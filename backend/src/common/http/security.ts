@@ -16,11 +16,13 @@ interface ExpressLike {
 }
 
 /**
- * Content Security Policy for the single-origin deployment: the built frontend
- * loads only its own hashed scripts and stylesheets, talks only to its own /api,
+ * Content Security Policy for the single-origin deployment. The static web
+ * client (frontend/dist, served from STATIC_DIR by serveStaticSite) loads its
+ * scripts and stylesheets as same-origin files, talks only to its own /api,
  * and reaches the wallet through the injected provider (not the network), so
- * nothing outside 'self' is needed. React sets inline styles through the CSSOM,
- * which style-src does not restrict.
+ * nothing outside 'self' is needed. `style-src 'self'` blocks inline `style`
+ * attributes in the client's generated HTML; the client re-applies those
+ * styles through the CSSOM (element.style), which CSP does not restrict.
  */
 export const CONTENT_SECURITY_POLICY = [
   "default-src 'self'",
