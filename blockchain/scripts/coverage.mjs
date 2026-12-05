@@ -13,6 +13,6 @@ const run = (args) =>
   }).status ?? 1;
 
 const status = run(['test', '--coverage']);
-const rebuilt = run(['clean']) === 0 && run(['build', '--quiet']) === 0;
+const rebuilt = run(['build', '--force', '--quiet']) === 0;
 if (!rebuilt) console.error('coverage: rebuilding the normal artifacts failed; run `npm run build`');
 process.exit(status !== 0 ? status : rebuilt ? 0 : 1);
