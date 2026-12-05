@@ -64,4 +64,4 @@ Rules the backend already follows and the UI must not break:
 ## API coverage
 
 `node scripts/api-contract-check.mjs` checks that every API call the client
-makes has a backend route (79 / 79 today). Run it against the new client.
+makes has a backend route (81 / 81 on 2026-12-05). Run it against the new client.

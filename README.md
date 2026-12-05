@@ -1,5 +1,7 @@
 # NEXORA
 
+[![CI](https://github.com/Likith-krishna/NEXORA/actions/workflows/ci.yml/badge.svg)](https://github.com/Likith-krishna/NEXORA/actions/workflows/ci.yml)
+
 NEXORA is an event-driven blockchain protocol that coordinates economic
 commitments between open-source projects when upstream dependency events occur.
 
@@ -150,7 +152,7 @@ Not covered by automation: real screen-reader runs (NVDA, VoiceOver) and
 | Suite | Count | Runs against |
 | --- | --- | --- |
 | Contracts (`blockchain/`) | 80 | Hardhat network: security negatives, replay, reentrancy, milestone accounting invariant |
-| Backend unit | 104 | — |
+| Backend unit | 147 | Mocked Prisma, provider and GitHub (no network) |
 | Backend e2e | 124 | Real PostgreSQL and real Hardhat nodes (no mocked chain) |
 | ↳ of which PS-BLK-01 (`npm run test:scenario`) | 24 | Library A → B → C on a Hardhat node, with every negative path |
 | Scenario runner (`npm run scenario`) | 7 steps | A fresh local stack (chain, API, web client); hashes read back from the chain |
@@ -162,6 +164,31 @@ Backend e2e tests need a disposable PostgreSQL database whose name contains
 ```bash
 TEST_DATABASE_URL=postgresql://<user>:<password>@localhost:5432/nexora_test?schema=public npm run test:scenario
 ```
+
+Coverage (no thresholds are enforced):
+
+```bash
+npm --prefix blockchain run coverage   # Hardhat 3 built-in coverage of the contracts
+npm --prefix backend run test:cov      # unit tests only, over every file in backend/src
+# unit + e2e merged (needs TEST_DATABASE_URL, like the e2e suites):
+TEST_DATABASE_URL=postgresql://<user>:<password>@localhost:5432/nexora_test npm --prefix backend run test:cov:all
+```
+
+Measured on 2026-12-05:
+
+| Scope | Lines | Statements | Branches | Functions |
+| --- | --- | --- | --- | --- |
+| Contracts (`blockchain/contracts`) | 99.15% | 99.30% | — | — |
+| Backend, unit + e2e merged (`test:cov:all`, 271 tests) | 87.2% | 85.7% | 74.2% | 90.8% |
+| Backend, unit only (`test:cov`, every file counted) | 21.6% | 22.0% | 28.2% | 22.6% |
+
+The unit-only figure counts every source file, including the services that
+only the e2e suites exercise against a real database and chain.
+
+CI (`.github/workflows/ci.yml`) runs the contract tests, backend lint,
+typecheck, unit and e2e tests against a throwaway PostgreSQL 16 service,
+and the web-client checks and API contract check, on every push and pull
+request. It has no deploy steps and uses no secrets.
 
 The React client's own suites (component tests, Playwright workflows, axe)
 were removed with that client and are not part of this repository.

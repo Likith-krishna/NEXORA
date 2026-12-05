@@ -184,3 +184,49 @@ re-submitting: commit and push these changes and update the Hack2skill
 description. Frontend checklist items 1–2 are fixed; items 3–5 (prototype
 step pictures, remaining fixed "Polygon Amoy" text, sample data) are still
 worth fixing before recording the demo.
+
+## Score improvement pass (2026-12-05, branch `improve/score-pass`)
+
+Backend, CI and tests only; the web client is unchanged.
+
+- **CI**: `.github/workflows/ci.yml` runs the contract tests; backend lint,
+  typecheck, unit and e2e (PostgreSQL 16 service, contracts built first); and
+  the web-client checks plus the API contract check. No deploy steps, no
+  secrets. It has not run on GitHub until the branch is pushed.
+- **Refactor (behaviour-preserving)**: `ChainEventHandlersService` (959
+  lines) is now a dispatcher over `RegistryEventHandlers`,
+  `EscrowEventHandlers` and `MilestoneEventHandlers`;
+  `CommitmentsService` (878 lines) delegates to
+  `CommitmentValidationService`, `CommitmentLifecycleService` and
+  `CommitmentQueriesService`. Public methods, routes and exported types are
+  unchanged; the largest new or remaining file of the split is 385 lines.
+  Four other services are still 464–528 lines (chain client, executions,
+  event adapter, events).
+- **Tests**: new unit tests for `ProjectAccessService`, `AuditService`,
+  `RepositoryVerificationService` (database-writing paths),
+  `ChainClientService` (verification, roles, deployments, finality,
+  timeouts, error redaction) and milestone accounting.
+- **Coverage**: `npm --prefix backend run test:cov:all` (unit + e2e merged)
+  and `npm --prefix blockchain run coverage` (Hardhat 3 built-in).
+- The CSP doc comment in `backend/src/common/http/security.ts` now describes
+  the static client (the policy is unchanged).
+
+| Suite | Before | After |
+| --- | --- | --- |
+| Backend unit | 104 / 104 | 147 / 147 |
+| Contracts | 80 / 80 | 80 / 80 |
+| Backend e2e (all) | 124 / 124 | 124 / 124 |
+| `npm run test:scenario` | 24 / 24 | 24 / 24 |
+| `npm run scenario` | 7 / 7 | 7 / 7 |
+| API contract check | 81 / 81 | 81 / 81 |
+| Backend lint, typecheck; `test:frontend` | clean; passed | clean; passed |
+| Backend line coverage, unit + e2e merged | not measured | 87.2% |
+| Contract line coverage | not measured | 99.15% |
+
+Unit line coverage of the previously weakest files: chain client 8.8% →
+94.6%, project access 9% → 100%, audit 40% → 100%, repository verification
+43% → 100%. (The API contract check reported 81 / 81 before this pass; the
+79 / 79 in the results table above is from the earlier audit.)
+
+Still open, in the web client (frontend checklist items 3–5, contrast, skip
+link, inline styles, token storage, fonts): not part of this pass.
