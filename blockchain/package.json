@@ -14,7 +14,7 @@
     "test": "hardhat test",
     "test:solidity": "hardhat test solidity",
     "test:mocha": "hardhat test mocha",
-    "coverage": "hardhat test --coverage",
+    "coverage": "node scripts/coverage.mjs",
     "node": "hardhat node",
     "clean": "hardhat clean",
     "typecheck": "hardhat build --quiet && tsc --noEmit",
