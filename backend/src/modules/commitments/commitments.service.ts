@@ -5,10 +5,10 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import {
+import type {
+  Commitment,
+  CommitmentStatus,
   Prisma,
-  type Commitment,
-  type CommitmentStatus,
 } from '../../generated/prisma/client.js';
 import type { AuthUser } from '../../common/auth/auth-user.js';
 import { AuditService, type Db } from '../../common/audit/audit.service.js';
@@ -16,232 +16,112 @@ import type { Page } from '../../common/validation/schemas.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { ProjectAccessService } from '../projects/project-access.service.js';
 import {
-  assertTransition,
-  describeCommitment,
-  TERMINAL_STATUSES,
-  validateCommitmentTerms,
-} from './commitment-rules.js';
+  CommitmentLifecycleService,
+  type TransitionOptions,
+} from './commitment-lifecycle.service.js';
 import {
-  defaultMilestone,
-  settledOutcome,
-  validateMilestonePlan,
-  type MilestoneTerms,
-} from './milestone-rules.js';
-
-const DAY_MS = 86_400_000;
+  CommitmentQueriesService,
+  withMilestoneAccounting,
+  type AccountingRecord,
+} from './commitment-queries.service.js';
+import {
+  CommitmentValidationService,
+  type CommitmentValidation,
+} from './commitment-validation.service.js';
 import type {
   CreateCommitmentDto,
   ListCommitmentsDto,
   UpdateCommitmentDto,
 } from './commitments.dto.js';
+import { defaultMilestone, type MilestoneTerms } from './milestone-rules.js';
 
-const projectSummary = {
-  id: true,
-  name: true,
-  githubFullName: true,
-  payoutAddress: true,
-  status: true,
-} as const;
+export type { TransitionOptions } from './commitment-lifecycle.service.js';
+export type { CommitmentValidation } from './commitment-validation.service.js';
 
-export interface CommitmentValidation {
-  valid: boolean;
-  errors: string[];
-  warnings: string[];
-  dependencyId: string | null;
-  summary: string | null;
-}
-
-export interface TransitionOptions {
-  actorId: string | null;
-  action: string;
-  data?: Prisma.CommitmentUncheckedUpdateManyInput;
-  metadata?: Prisma.InputJsonObject;
-}
-
+/**
+ * WHEN / IF / THEN commitments. Writes (create, update, activate, cancel)
+ * live here; validation, the state machine and read models live in their own
+ * services, and the methods below delegate to them so callers keep one
+ * entry point.
+ */
 @Injectable()
 export class CommitmentsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly access: ProjectAccessService,
     private readonly audit: AuditService,
+    private readonly validation: CommitmentValidationService,
+    private readonly lifecycle: CommitmentLifecycleService,
+    private readonly queries: CommitmentQueriesService,
   ) {}
 
-  // ─── Validation ─────────────────────────────────────────────────────────
+  // ─── Delegates ──────────────────────────────────────────────────────────
 
   /** Validates terms and references without writing anything. */
-  async validate(
+  validate(
     dto: CreateCommitmentDto,
     user: AuthUser,
   ): Promise<CommitmentValidation> {
-    const db = this.prisma.client;
-    const errors = validateCommitmentTerms({
-      sponsorProjectId: dto.sponsorProjectId,
-      upstreamProjectId: dto.upstreamProjectId,
-      downstreamProjectId: dto.downstreamProjectId,
-      triggerEventType: dto.trigger.eventType,
-      minSeverity: dto.conditions.minSeverity,
-      requireMajorVersionBump: dto.conditions.requireMajorVersionBump,
-      requiredApprovals: dto.conditions.requiredApprovals,
-      deadlineDays: dto.conditions.deadlineDays,
-      requireFullFunding: dto.conditions.requireFullFunding,
-    });
-    errors.push(
-      ...validateMilestonePlan(this.milestonePlan(dto), {
-        amount: dto.action.amount,
-        deadlineDays: dto.conditions.deadlineDays,
-        requiredApprovals: dto.conditions.requiredApprovals,
-      }),
-    );
-    const warnings: string[] = [];
-
-    const ids = [
-      ...new Set([
-        dto.sponsorProjectId,
-        dto.upstreamProjectId,
-        dto.downstreamProjectId,
-      ]),
-    ];
-    const projects = await db.project.findMany({
-      where: { id: { in: ids } },
-      select: projectSummary,
-    });
-    const byId = new Map(projects.map((p) => [p.id, p]));
-    for (const [label, id] of [
-      ['sponsor', dto.sponsorProjectId],
-      ['upstream', dto.upstreamProjectId],
-      ['downstream', dto.downstreamProjectId],
-    ] as const) {
-      const project = byId.get(id);
-      if (!project) errors.push(`${label} project ${id} does not exist`);
-      else if (project.status !== 'ACTIVE')
-        errors.push(`${label} project ${project.githubFullName} is archived`);
-    }
-
-    if (user.role !== 'ADMIN' && byId.has(dto.sponsorProjectId)) {
-      if (!(await this.access.isMaintainer(dto.sponsorProjectId, user.id))) {
-        errors.push('you must be a maintainer of the sponsor project');
-      }
-    }
-
-    const dependency = await db.dependency.findUnique({
-      where: {
-        upstreamProjectId_downstreamProjectId: {
-          upstreamProjectId: dto.upstreamProjectId,
-          downstreamProjectId: dto.downstreamProjectId,
-        },
-      },
-      select: { id: true },
-    });
-    if (
-      !dependency &&
-      byId.has(dto.upstreamProjectId) &&
-      byId.has(dto.downstreamProjectId)
-    ) {
-      errors.push(
-        'the downstream project does not declare a direct dependency on the upstream project',
-      );
-    }
-
-    const downstream = byId.get(dto.downstreamProjectId);
-    if (
-      downstream &&
-      !dto.action.recipientAddress &&
-      !downstream.payoutAddress
-    ) {
-      warnings.push(
-        'no recipientAddress given and the downstream project has no payoutAddress; set one before execution',
-      );
-    }
-
-    const reviewers = await this.eligibleReviewerCount(
-      dto.upstreamProjectId,
-      dto.sponsorProjectId,
-      dto.downstreamProjectId,
-    );
-    if (reviewers < dto.conditions.requiredApprovals) {
-      warnings.push(
-        `only ${reviewers} eligible reviewer(s) (maintainers of the upstream or sponsor project who do not maintain the downstream project) for ${dto.conditions.requiredApprovals} required approval(s)`,
-      );
-    }
-
-    if (dependency) {
-      const duplicate = await db.commitment.count({
-        where: {
-          dependencyId: dependency.id,
-          sponsorProjectId: dto.sponsorProjectId,
-          triggerEventType: dto.trigger.eventType,
-          status: {
-            in: ['DRAFT', 'ACTIVE', 'TRIGGERED', 'MIGRATION_SUBMITTED'],
-          },
-        },
-      });
-      if (duplicate > 0)
-        warnings.push(
-          'the sponsor already has an open commitment with the same trigger on this dependency',
-        );
-    }
-
-    const upstream = byId.get(dto.upstreamProjectId);
-    return {
-      valid: errors.length === 0,
-      errors,
-      warnings,
-      dependencyId: dependency?.id ?? null,
-      summary:
-        upstream && downstream
-          ? describeCommitment({
-              triggerEventType: dto.trigger.eventType,
-              minSeverity: dto.conditions.minSeverity ?? null,
-              requireMajorVersionBump: dto.conditions.requireMajorVersionBump,
-              requiredApprovals: dto.conditions.requiredApprovals,
-              deadlineDays: dto.conditions.deadlineDays,
-              requireFullFunding: dto.conditions.requireFullFunding,
-              amount: dto.action.amount,
-              tokenSymbol: dto.action.tokenSymbol,
-              upstreamName: upstream.name,
-              downstreamName: downstream.name,
-            })
-          : null,
-    };
+    return this.validation.validate(dto, user);
   }
 
   /** The milestone plan of a create request (default: one milestone). */
   milestonePlan(dto: CreateCommitmentDto): MilestoneTerms[] {
-    return (
-      dto.milestones ?? [
-        defaultMilestone({
-          amount: dto.action.amount,
-          deadlineDays: dto.conditions.deadlineDays,
-          requiredApprovals: dto.conditions.requiredApprovals,
-        }),
-      ]
-    );
+    return this.validation.milestonePlan(dto);
   }
 
-  private async eligibleReviewerCount(
-    upstreamId: string,
-    sponsorId: string,
-    downstreamId: string,
-  ): Promise<number> {
-    const db = this.prisma.client;
-    const reviewers = await db.maintainer.findMany({
-      where: { projectId: { in: [upstreamId, sponsorId] } },
-      select: { userId: true },
-    });
-    const downstream = new Set(
-      (
-        await db.maintainer.findMany({
-          where: { projectId: downstreamId },
-          select: { userId: true },
-        })
-      ).map((m) => m.userId),
-    );
-    return new Set(
-      reviewers.map((r) => r.userId).filter((id) => !downstream.has(id)),
-    ).size;
+  list(query: ListCommitmentsDto, user: AuthUser): Promise<Page<unknown>> {
+    return this.queries.list(query, user);
   }
 
-  // ─── CRUD ───────────────────────────────────────────────────────────────
+  get(id: string) {
+    return this.queries.get(id);
+  }
+
+  /** The single entry point for status changes (see CommitmentLifecycleService). */
+  transition(
+    db: Db,
+    id: string,
+    from: CommitmentStatus[],
+    to: CommitmentStatus,
+    options: TransitionOptions,
+  ): Promise<Commitment> {
+    return this.lifecycle.transition(db, id, from, to, options);
+  }
+
+  expireOverdue(actor: AuthUser | null, now = new Date()) {
+    return this.lifecycle.expireOverdue(actor, now);
+  }
+
+  openMilestones(db: Db, commitmentId: string, triggeredAt: Date) {
+    return this.lifecycle.openMilestones(db, commitmentId, triggeredAt);
+  }
+
+  expireMilestone(
+    db: Db,
+    commitmentId: string,
+    index: number,
+    options: { actorId: string | null; at?: Date; txHash?: string },
+  ) {
+    return this.lifecycle.expireMilestone(db, commitmentId, index, options);
+  }
+
+  settleMilestones(
+    db: Db,
+    commitmentId: string,
+    options: { actorId: string | null; reason: string; txHash?: string },
+  ) {
+    return this.lifecycle.settleMilestones(db, commitmentId, options);
+  }
+
+  /** Per-milestone released, refunded and remaining amounts. */
+  withAccounting<
+    M extends { index: number; amount: Prisma.Decimal; status: string },
+  >(milestones: M[], records: AccountingRecord[]) {
+    return withMilestoneAccounting(milestones, records);
+  }
+
+  // ─── Writes ─────────────────────────────────────────────────────────────
 
   async create(dto: CreateCommitmentDto, user: AuthUser) {
     await this.access.assertCanManage(dto.sponsorProjectId, user);
@@ -426,116 +306,6 @@ export class CommitmentsService {
     });
   }
 
-  async list(
-    query: ListCommitmentsDto,
-    user: AuthUser,
-  ): Promise<Page<unknown>> {
-    let mine: Prisma.CommitmentWhereInput = {};
-    if (query.mine) {
-      const projectIds = (
-        await this.prisma.client.maintainer.findMany({
-          where: { userId: user.id },
-          select: { projectId: true },
-        })
-      ).map((m) => m.projectId);
-      mine = {
-        OR: [
-          { sponsorProjectId: { in: projectIds } },
-          { upstreamProjectId: { in: projectIds } },
-          { downstreamProjectId: { in: projectIds } },
-        ],
-      };
-    }
-    const where: Prisma.CommitmentWhereInput = {
-      AND: [mine],
-      ...(query.status ? { status: query.status } : {}),
-      ...(query.fundingStatus ? { fundingStatus: query.fundingStatus } : {}),
-      ...(query.projectId
-        ? query.role === 'sponsor'
-          ? { sponsorProjectId: query.projectId }
-          : query.role === 'upstream'
-            ? { upstreamProjectId: query.projectId }
-            : query.role === 'downstream'
-              ? { downstreamProjectId: query.projectId }
-              : {
-                  OR: [
-                    { sponsorProjectId: query.projectId },
-                    { upstreamProjectId: query.projectId },
-                    { downstreamProjectId: query.projectId },
-                  ],
-                }
-        : {}),
-    };
-    const db = this.prisma.client;
-    const [items, total] = await db.$transaction([
-      db.commitment.findMany({
-        where,
-        orderBy: { createdAt: 'desc' },
-        skip: query.skip,
-        take: query.take,
-        include: {
-          sponsorProject: { select: projectSummary },
-          upstreamProject: { select: projectSummary },
-          downstreamProject: { select: projectSummary },
-          milestones: {
-            orderBy: { index: 'asc' },
-            select: {
-              index: true,
-              title: true,
-              amount: true,
-              requiredApprovals: true,
-              status: true,
-              deadlineAt: true,
-            },
-          },
-        },
-      }),
-      db.commitment.count({ where }),
-    ]);
-    return { items, total, skip: query.skip, take: query.take };
-  }
-
-  async get(id: string) {
-    const commitment = await this.prisma.client.commitment.findUnique({
-      where: { id },
-      include: {
-        sponsorProject: { select: projectSummary },
-        upstreamProject: { select: projectSummary },
-        downstreamProject: { select: projectSummary },
-        triggeredByEvent: {
-          select: {
-            id: true,
-            type: true,
-            severity: true,
-            title: true,
-            version: true,
-            occurredAt: true,
-          },
-        },
-        escrowRecords: { orderBy: { createdAt: 'asc' } },
-        migrations: {
-          orderBy: { createdAt: 'asc' },
-          include: { approvals: true },
-        },
-        executions: { orderBy: { createdAt: 'asc' } },
-        milestones: { orderBy: { index: 'asc' } },
-      },
-    });
-    if (!commitment) throw new NotFoundException(`Commitment ${id} not found`);
-    return {
-      ...commitment,
-      milestones: this.withAccounting(
-        commitment.milestones,
-        commitment.escrowRecords,
-      ),
-      summary: describeCommitment({
-        ...commitment,
-        upstreamName: commitment.upstreamProject.name,
-        downstreamName: commitment.downstreamProject.name,
-      }),
-    };
-  }
-
   async getRaw(id: string, db?: Db): Promise<Commitment> {
     const commitment = await (db ?? this.prisma.client).commitment.findUnique({
       where: { id },
@@ -543,8 +313,6 @@ export class CommitmentsService {
     if (!commitment) throw new NotFoundException(`Commitment ${id} not found`);
     return commitment;
   }
-
-  // ─── Lifecycle ──────────────────────────────────────────────────────────
 
   async activate(id: string, user: AuthUser) {
     const commitment = await this.getRaw(id);
@@ -598,268 +366,6 @@ export class CommitmentsService {
         data: { cancelledAt: new Date() },
       }),
     );
-  }
-
-  /**
-   * The single entry point for status changes. Validates the transition
-   * against the state machine and applies it with a compare-and-set update so
-   * concurrent writers cannot skip or repeat a step. Records an audit entry.
-   */
-  async transition(
-    db: Db,
-    id: string,
-    from: CommitmentStatus[],
-    to: CommitmentStatus,
-    options: TransitionOptions,
-  ): Promise<Commitment> {
-    for (const status of from) assertTransition(status, to);
-    const result = await db.commitment.updateMany({
-      where: { id, status: { in: from } },
-      data: { ...options.data, status: to },
-    });
-    if (result.count !== 1) {
-      const current = await db.commitment.findUnique({
-        where: { id },
-        select: { status: true },
-      });
-      if (!current) throw new NotFoundException(`Commitment ${id} not found`);
-      throw new ConflictException(
-        `Commitment is ${current.status}; cannot move to ${to}`,
-      );
-    }
-    await this.audit.record(db, {
-      actorId: options.actorId,
-      action: options.action,
-      entityType: 'Commitment',
-      entityId: id,
-      metadata: { from, to, ...options.metadata },
-    });
-    return db.commitment.findUniqueOrThrow({ where: { id } });
-  }
-
-  /**
-   * Expires open milestones past their own deadline, then settles commitments
-   * with nothing left open: EXECUTED if a milestone was released, otherwise
-   * EXPIRED. For a commitment registered on-chain the registry is
-   * authoritative; the listener applies its MilestoneExpired events instead.
-   */
-  async expireOverdue(actor: AuthUser | null, now = new Date()) {
-    const lapsed = await this.prisma.client.milestone.findMany({
-      where: {
-        status: 'OPEN',
-        deadlineAt: { lt: now },
-        commitment: { onchainId: null },
-      },
-      select: { commitmentId: true, index: true },
-    });
-    for (const m of lapsed) {
-      await this.prisma.client.$transaction((tx) =>
-        this.expireMilestone(tx, m.commitmentId, m.index, {
-          actorId: actor?.id ?? null,
-          at: now,
-        }),
-      );
-    }
-    // v1 rule, kept: a triggered commitment past its overall deadline expires.
-    const overdue = await this.prisma.client.commitment.findMany({
-      where: {
-        status: { in: ['TRIGGERED', 'MIGRATION_SUBMITTED'] },
-        deadlineAt: { lt: now },
-      },
-      select: { id: true },
-    });
-    const expired: string[] = [];
-    for (const c of overdue) {
-      try {
-        const settled = await this.prisma.client.$transaction(async (tx) => {
-          await tx.milestone.updateMany({
-            where: { commitmentId: c.id, status: { in: ['PENDING', 'OPEN'] } },
-            data: { status: 'EXPIRED', expiredAt: now },
-          });
-          return this.settleMilestones(tx, c.id, {
-            actorId: actor?.id ?? null,
-            reason: 'deadline passed',
-          });
-        });
-        if (settled === 'EXPIRED') expired.push(c.id);
-      } catch (error) {
-        if (!(error instanceof ConflictException)) throw error;
-      }
-    }
-    return { expired };
-  }
-
-  // ─── Milestones ─────────────────────────────────────────────────────────
-
-  /** Opens every pending milestone when the commitment triggers. */
-  async openMilestones(db: Db, commitmentId: string, triggeredAt: Date) {
-    const pending = await db.milestone.findMany({
-      where: { commitmentId, status: 'PENDING' },
-    });
-    for (const m of pending) {
-      await db.milestone.updateMany({
-        where: { id: m.id, status: 'PENDING' },
-        data: {
-          status: 'OPEN',
-          deadlineAt: new Date(triggeredAt.getTime() + m.deadlineDays * DAY_MS),
-        },
-      });
-    }
-  }
-
-  /**
-   * Expires one open milestone (compare-and-set), withdraws migrations still
-   * in review for it, then settles the commitment.
-   */
-  async expireMilestone(
-    db: Db,
-    commitmentId: string,
-    index: number,
-    options: { actorId: string | null; at?: Date; txHash?: string },
-  ) {
-    const updated = await db.milestone.updateMany({
-      where: { commitmentId, index, status: { in: ['PENDING', 'OPEN'] } },
-      data: { status: 'EXPIRED', expiredAt: options.at ?? new Date() },
-    });
-    if (updated.count === 0) return null;
-    const stale = await db.migrationPR.findMany({
-      where: {
-        commitmentId,
-        milestoneIndex: index,
-        reviewStatus: 'PENDING_REVIEW',
-      },
-      select: { id: true },
-    });
-    for (const pr of stale) {
-      await db.migrationPR.update({
-        where: { id: pr.id },
-        data: { reviewStatus: 'REJECTED' },
-      });
-      await this.audit.record(db, {
-        actorId: options.actorId,
-        action: 'migration.milestone_expired',
-        entityType: 'MigrationPR',
-        entityId: pr.id,
-        metadata: {
-          commitmentId,
-          milestoneIndex: index,
-          txHash: options.txHash ?? null,
-        },
-      });
-    }
-    await this.audit.record(db, {
-      actorId: options.actorId,
-      action: 'milestone.expired',
-      entityType: 'Commitment',
-      entityId: commitmentId,
-      metadata: { milestoneIndex: index, txHash: options.txHash ?? null },
-    });
-    return this.settleMilestones(db, commitmentId, {
-      actorId: options.actorId,
-      reason: `milestone ${index} expired`,
-      txHash: options.txHash,
-    });
-  }
-
-  /**
-   * Aligns the commitment status with its milestones after one of them
-   * settled: EXECUTED once none is open and one was released, EXPIRED once
-   * none is open and none was released, and back to TRIGGERED when the
-   * milestone under review or approval is no longer open but others are.
-   * An EXECUTING commitment is left to the execution hooks.
-   */
-  async settleMilestones(
-    db: Db,
-    commitmentId: string,
-    options: { actorId: string | null; reason: string; txHash?: string },
-  ) {
-    const commitment = await db.commitment.findUniqueOrThrow({
-      where: { id: commitmentId },
-      include: { milestones: { select: { index: true, status: true } } },
-    });
-    const status = commitment.status;
-    if (TERMINAL_STATUSES.includes(status) || status === 'EXECUTING')
-      return null;
-    if (status === 'DRAFT' || status === 'ACTIVE') return null;
-    const outcome = settledOutcome(commitment.milestones.map((m) => m.status));
-    const metadata = { reason: options.reason, txHash: options.txHash ?? null };
-    if (outcome === 'EXECUTED') {
-      await this.transition(db, commitmentId, [status], 'EXECUTED', {
-        actorId: options.actorId,
-        action: 'commitment.milestones_settled',
-        data: { executedAt: new Date() },
-        metadata,
-      });
-      return 'EXECUTED' as const;
-    }
-    if (outcome === 'EXPIRED') {
-      await this.transition(db, commitmentId, [status], 'EXPIRED', {
-        actorId: options.actorId,
-        action: 'commitment.expired',
-        data: { expiredAt: new Date() },
-        metadata,
-      });
-      return 'EXPIRED' as const;
-    }
-    if (status === 'MIGRATION_SUBMITTED' || status === 'APPROVED') {
-      const inFlight = await db.migrationPR.count({
-        where: {
-          commitmentId,
-          reviewStatus:
-            status === 'MIGRATION_SUBMITTED' ? 'PENDING_REVIEW' : 'APPROVED',
-          executions:
-            status === 'APPROVED'
-              ? { some: { status: { in: ['PENDING', 'SUBMITTED'] } } }
-              : undefined,
-        },
-      });
-      if (inFlight === 0) {
-        await this.transition(db, commitmentId, [status], 'TRIGGERED', {
-          actorId: options.actorId,
-          action: 'commitment.milestone_reopened',
-          metadata,
-        });
-        return 'TRIGGERED' as const;
-      }
-    }
-    return null;
-  }
-
-  /**
-   * Per-milestone released and refunded amounts from confirmed escrow
-   * records only, with the remaining allocation.
-   */
-  withAccounting<
-    M extends { index: number; amount: Prisma.Decimal; status: string },
-  >(
-    milestones: M[],
-    records: {
-      type: string;
-      status: string;
-      amount: Prisma.Decimal;
-      milestoneIndex: number | null;
-    }[],
-  ) {
-    return milestones.map((m) => {
-      const sum = (type: string) =>
-        records
-          .filter(
-            (r) =>
-              r.status === 'CONFIRMED' &&
-              r.type === type &&
-              r.milestoneIndex === m.index,
-          )
-          .reduce((acc, r) => acc.plus(r.amount), new Prisma.Decimal(0));
-      const released = sum('RELEASE');
-      const refunded = sum('REFUND');
-      return {
-        ...m,
-        releasedAmount: released.toFixed(),
-        refundedAmount: refunded.toFixed(),
-        /** Allocation not yet released or refunded. */
-        remainingAmount: m.amount.minus(released).minus(refunded).toFixed(),
-      };
-    });
   }
 
   assertSponsorAccess(commitment: Commitment, user: AuthUser) {

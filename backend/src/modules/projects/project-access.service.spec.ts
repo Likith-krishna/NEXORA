@@ -74,7 +74,9 @@ describe('ProjectAccessService.getProject', () => {
 
 describe('ProjectAccessService roles', () => {
   it('reports the role and maintainership', async () => {
-    const { svc } = service({ roles: { 'p1:u1': 'OWNER', 'p1:u2': 'MAINTAINER' } });
+    const { svc } = service({
+      roles: { 'p1:u1': 'OWNER', 'p1:u2': 'MAINTAINER' },
+    });
     expect(await svc.getRole('p1', 'u1')).toBe('OWNER');
     expect(await svc.getRole('p1', 'u2')).toBe('MAINTAINER');
     expect(await svc.getRole('p1', 'u3')).toBeNull();
@@ -91,8 +93,12 @@ describe('ProjectAccessService.assertCanManage', () => {
 
   it('lets maintainers and owners manage an active project', async () => {
     const { svc } = service(fixture);
-    expect(await svc.assertCanManage('p1', user('m'))).toMatchObject({ id: 'p1' });
-    expect(await svc.assertCanManage('p1', user('owner'))).toMatchObject({ id: 'p1' });
+    expect(await svc.assertCanManage('p1', user('m'))).toMatchObject({
+      id: 'p1',
+    });
+    expect(await svc.assertCanManage('p1', user('owner'))).toMatchObject({
+      id: 'p1',
+    });
   });
 
   it('refuses users who are not maintainers', async () => {
@@ -115,7 +121,9 @@ describe('ProjectAccessService.assertCanManage', () => {
   it('lets admins through unless allowAdmin is false', async () => {
     const { svc } = service(fixture);
     expect(
-      await svc.assertCanManage('p1', user('admin', 'ADMIN'), { ownerOnly: true }),
+      await svc.assertCanManage('p1', user('admin', 'ADMIN'), {
+        ownerOnly: true,
+      }),
     ).toMatchObject({ id: 'p1' });
     await expect(
       svc.assertCanManage('p1', user('admin', 'ADMIN'), { allowAdmin: false }),
@@ -154,7 +162,10 @@ describe('ProjectAccessService.maintainerUserIds', () => {
         { projectId: 'c', userId: 'u3' },
       ],
     });
-    expect((await svc.maintainerUserIds(['a', 'b'])).sort()).toEqual(['u1', 'u2']);
+    expect((await svc.maintainerUserIds(['a', 'b'])).sort()).toEqual([
+      'u1',
+      'u2',
+    ]);
   });
 
   it('does not query for an empty list', async () => {

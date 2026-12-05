@@ -2,12 +2,17 @@ import type { ConfigService } from '@nestjs/config';
 import { keccak256 } from 'ethers';
 import type { ChainSettings } from '../../config/env.validation.js';
 import type { PrismaService } from '../../prisma/prisma.service.js';
-import { ChainClientService, ChainUnavailableError } from './chain-client.service.js';
+import {
+  ChainClientService,
+  ChainUnavailableError,
+} from './chain-client.service.js';
 
 // Hardhat's public development keys (they hold only local test ETH).
-const KEY0 = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
+const KEY0 =
+  '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
 const ADDR0 = '0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266';
-const KEY1 = '0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d';
+const KEY1 =
+  '0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d';
 const ADDR1 = '0x70997970c51812dc3a010c7d01b50e0d17dc79c8';
 
 const REGISTRY = '0x' + '1'.repeat(40);
@@ -36,12 +41,20 @@ function settings(over: Partial<ChainSettings> = {}): ChainSettings {
 /** A fake JSON-RPC provider and contract bindings; nothing touches a network. */
 function chain({
   chainIdHex = '0x7a69',
-  code = { [REGISTRY]: CODE, [ESCROW]: CODE, [TOKEN]: CODE } as Record<string, string>,
+  code = { [REGISTRY]: CODE, [ESCROW]: CODE, [TOKEN]: CODE } as Record<
+    string,
+    string
+  >,
   boundEscrow = ESCROW,
   escrowRegistry = REGISTRY,
   roles = {} as Record<string, boolean>, // `${contract}:${role}:${account}`
   tokenOwner = ADDR0,
-  deployments = [] as { id: string; name: string; address: string; codeHash: string }[],
+  deployments = [] as {
+    id: string;
+    name: string;
+    address: string;
+    codeHash: string;
+  }[],
 } = {}) {
   const provider = {
     send: vi.fn(async (method: string) => {
@@ -53,8 +66,15 @@ function chain({
     getBlock: vi.fn(async () => ({ number: 90 })),
     destroy: vi.fn(),
   };
-  const fn = (impl: (...args: unknown[]) => unknown) => async (...args: unknown[]) => impl(...args);
-  const hasRole = (name: string) => fn((role, account) => roles[`${name}:${String(role)}:${String(account)}`] ?? false);
+  const fn =
+    (impl: (...args: unknown[]) => unknown) =>
+    async (...args: unknown[]) =>
+      impl(...args);
+  const hasRole = (name: string) =>
+    fn(
+      (role, account) =>
+        roles[`${name}:${String(role)}:${String(account)}`] ?? false,
+    );
   const registry = {
     getFunction: (n: string) =>
       ({
@@ -68,12 +88,14 @@ function chain({
       ({ registry: fn(() => escrowRegistry), hasRole: hasRole('escrow') })[n]!,
   };
   const token = {
-    getFunction: (n: string) => ({ owner: fn(() => tokenOwner), decimals: fn(() => 6n) })[n]!,
+    getFunction: (n: string) =>
+      ({ owner: fn(() => tokenOwner), decimals: fn(() => 6n) })[n]!,
   };
   const db = {
     contractDeployment: {
-      findUnique: vi.fn(async ({ where }: { where: { chainId_name: { name: string } } }) =>
-        deployments.find((d) => d.name === where.chainId_name.name) ?? null,
+      findUnique: vi.fn(
+        async ({ where }: { where: { chainId_name: { name: string } } }) =>
+          deployments.find((d) => d.name === where.chainId_name.name) ?? null,
       ),
       create: vi.fn(async () => ({})),
       update: vi.fn(async () => ({})),
@@ -83,8 +105,13 @@ function chain({
 }
 
 function service(over: Partial<ChainSettings> = {}, fake = chain()) {
-  const config = { get: () => settings(over) } as unknown as ConfigService<never, true>;
-  const svc = new ChainClientService(config, { client: fake.db } as unknown as PrismaService);
+  const config = { get: () => settings(over) } as unknown as ConfigService<
+    never,
+    true
+  >;
+  const svc = new ChainClientService(config, {
+    client: fake.db,
+  } as unknown as PrismaService);
   Object.defineProperty(svc, 'provider', { get: () => fake.provider });
   svc.registry = (() => fake.registry) as never;
   svc.escrow = (() => fake.escrow) as never;
@@ -94,7 +121,9 @@ function service(over: Partial<ChainSettings> = {}, fake = chain()) {
 
 describe('ChainClientService when disabled', () => {
   it('reports why and refuses every chain operation', async () => {
-    const config = { get: () => settings({ enabled: false }) } as unknown as ConfigService<never, true>;
+    const config = {
+      get: () => settings({ enabled: false }),
+    } as unknown as ConfigService<never, true>;
     const svc = new ChainClientService(config, {} as PrismaService);
     expect(svc.getHealth()).toMatchObject({
       enabled: false,
@@ -107,18 +136,29 @@ describe('ChainClientService when disabled', () => {
   });
 
   it('requires contract addresses', () => {
-    const config = { get: () => settings({ registryAddress: undefined }) } as unknown as ConfigService<never, true>;
+    const config = {
+      get: () => settings({ registryAddress: undefined }),
+    } as unknown as ConfigService<never, true>;
     const svc = new ChainClientService(config, {} as PrismaService);
-    expect(() => svc.registryAddress).toThrow('Contract address not configured');
+    expect(() => svc.registryAddress).toThrow(
+      'Contract address not configured',
+    );
     expect(svc.escrowAddress).toBe(ESCROW);
   });
 });
 
 describe('ChainClientService signers', () => {
   it('exposes signer addresses, never keys, in health', () => {
-    const { svc } = service({ oraclePrivateKey: KEY0, relayerPrivateKey: KEY1 });
+    const { svc } = service({
+      oraclePrivateKey: KEY0,
+      relayerPrivateKey: KEY1,
+    });
     const health = svc.getHealth();
-    expect(health.signers).toEqual({ oracle: ADDR0, relayer: ADDR1, faucet: null });
+    expect(health.signers).toEqual({
+      oracle: ADDR0,
+      relayer: ADDR1,
+      faucet: null,
+    });
     expect(JSON.stringify(health)).not.toContain(KEY0.slice(2));
     expect(svc.faucetSigner()).toBeNull();
     expect(svc.oracleSigner()?.address.toLowerCase()).toBe(ADDR0);
@@ -135,10 +175,19 @@ describe('ChainClientService.verify', () => {
   it('is healthy when chain id, code and bindings match, and records the deployment', async () => {
     const { svc, fake } = service();
     const health = await svc.verify();
-    expect(health).toMatchObject({ healthy: true, rpcChainId: 31337, problems: [] });
+    expect(health).toMatchObject({
+      healthy: true,
+      rpcChainId: 31337,
+      problems: [],
+    });
     expect(fake.db.contractDeployment.create).toHaveBeenCalledTimes(2);
     expect(fake.db.contractDeployment.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({ chainId: 31337, name: 'CommitmentRegistry', address: REGISTRY, codeHash: keccak256(CODE) }),
+      data: expect.objectContaining({
+        chainId: 31337,
+        name: 'CommitmentRegistry',
+        address: REGISTRY,
+        codeHash: keccak256(CODE),
+      }),
     });
   });
 
@@ -147,7 +196,9 @@ describe('ChainClientService.verify', () => {
     const health = await svc.verify();
     expect(health.healthy).toBe(false);
     expect(health.rpcChainId).toBe(80002);
-    expect(health.problems).toEqual(['RPC endpoint serves chain id 80002, expected CHAIN_ID 31337']);
+    expect(health.problems).toEqual([
+      'RPC endpoint serves chain id 80002, expected CHAIN_ID 31337',
+    ]);
     expect(fake.provider.getCode).not.toHaveBeenCalled();
   });
 
@@ -156,15 +207,25 @@ describe('ChainClientService.verify', () => {
     fake.provider.send.mockRejectedValue(new Error(`request to ${RPC} failed`));
     const { svc } = service({}, fake);
     const health = await svc.verify();
-    expect(health.problems[0]).toMatch(/^RPC endpoint unreachable: request to \[CHAIN_RPC_URL\] failed$/);
+    expect(health.problems[0]).toMatch(
+      /^RPC endpoint unreachable: request to \[CHAIN_RPC_URL\] failed$/,
+    );
     expect(JSON.stringify(health)).not.toContain('secret-key');
   });
 
   it('reports missing contract code and mismatched bindings', async () => {
-    const noCode = await service({}, chain({ code: { [REGISTRY]: CODE } })).svc.verify();
-    expect(noCode.problems).toEqual([`No contract code for EscrowManager at ${ESCROW}`]);
+    const noCode = await service(
+      {},
+      chain({ code: { [REGISTRY]: CODE } }),
+    ).svc.verify();
+    expect(noCode.problems).toEqual([
+      `No contract code for EscrowManager at ${ESCROW}`,
+    ]);
 
-    const unbound = await service({}, chain({ boundEscrow: TOKEN, escrowRegistry: TOKEN })).svc.verify();
+    const unbound = await service(
+      {},
+      chain({ boundEscrow: TOKEN, escrowRegistry: TOKEN }),
+    ).svc.verify();
     expect(unbound.problems).toEqual([
       `CommitmentRegistry is bound to escrow ${TOKEN}, not ESCROW_MANAGER_ADDRESS`,
       `EscrowManager points at registry ${TOKEN}, not COMMITMENT_REGISTRY_ADDRESS`,
@@ -174,7 +235,9 @@ describe('ChainClientService.verify', () => {
   it('checks signer roles: oracle needs TRIGGER_ROLE only, relayer holds nothing', async () => {
     const ZERO = '0x' + '0'.repeat(64);
     const missingRole = await service({ oraclePrivateKey: KEY0 }).svc.verify();
-    expect(missingRole.problems).toEqual([`Oracle ${ADDR0} does not hold TRIGGER_ROLE`]);
+    expect(missingRole.problems).toEqual([
+      `Oracle ${ADDR0} does not hold TRIGGER_ROLE`,
+    ]);
 
     const tooPowerful = await service(
       { oraclePrivateKey: KEY0, relayerPrivateKey: KEY1 },
@@ -203,24 +266,52 @@ describe('ChainClientService.verify', () => {
       { testTokenAddress: TOKEN, faucetPrivateKey: KEY1 },
       chain({ tokenOwner: ADDR0 }),
     ).svc.verify();
-    expect(health.problems).toEqual([`Faucet key ${ADDR1} is not the test token owner (${ADDR0})`]);
+    expect(health.problems).toEqual([
+      `Faucet key ${ADDR1} is not the test token owner (${ADDR0})`,
+    ]);
   });
 
   it('refuses a deployment that differs from the recorded one, but lets the test token move', async () => {
     const hash = keccak256(CODE);
     const moved = await service(
       {},
-      chain({ deployments: [{ id: 'd1', name: 'CommitmentRegistry', address: TOKEN, codeHash: hash }] }),
+      chain({
+        deployments: [
+          {
+            id: 'd1',
+            name: 'CommitmentRegistry',
+            address: TOKEN,
+            codeHash: hash,
+          },
+        ],
+      }),
     ).svc.verify();
-    expect(moved.problems[0]).toContain('differs from the deployment recorded for chain 31337');
+    expect(moved.problems[0]).toContain(
+      'differs from the deployment recorded for chain 31337',
+    );
 
     const rebuilt = await service(
       {},
-      chain({ deployments: [{ id: 'd1', name: 'EscrowManager', address: ESCROW, codeHash: '0xdead' }] }),
+      chain({
+        deployments: [
+          {
+            id: 'd1',
+            name: 'EscrowManager',
+            address: ESCROW,
+            codeHash: '0xdead',
+          },
+        ],
+      }),
     ).svc.verify();
-    expect(rebuilt.problems).toEqual([`EscrowManager bytecode at ${ESCROW} changed since it was recorded`]);
+    expect(rebuilt.problems).toEqual([
+      `EscrowManager bytecode at ${ESCROW} changed since it was recorded`,
+    ]);
 
-    const fake = chain({ deployments: [{ id: 't1', name: 'MockERC20', address: REGISTRY, codeHash: hash }] });
+    const fake = chain({
+      deployments: [
+        { id: 't1', name: 'MockERC20', address: REGISTRY, codeHash: hash },
+      ],
+    });
     const token = await service({ testTokenAddress: TOKEN }, fake).svc.verify();
     expect(token.healthy).toBe(true);
     expect(fake.db.contractDeployment.update).toHaveBeenCalledWith({
@@ -239,7 +330,9 @@ describe('ChainClientService.ensureHealthy', () => {
     expect(fake.provider.getCode).toHaveBeenCalledTimes(2); // cached
 
     fake.provider.send.mockResolvedValue('0x1');
-    await expect(svc.ensureHealthy()).rejects.toThrow('RPC endpoint now reports chain id 1, expected 31337');
+    await expect(svc.ensureHealthy()).rejects.toThrow(
+      'RPC endpoint now reports chain id 1, expected 31337',
+    );
     expect(svc.getHealth()).toMatchObject({ healthy: false, rpcChainId: 1 });
   });
 
@@ -255,12 +348,14 @@ describe('ChainClientService reads', () => {
   it('applies the finality policy to the safe block', async () => {
     expect(await service({ finality: 12 }).svc.safeBlockNumber()).toBe(89);
     expect(await service({ finality: 1 }).svc.safeBlockNumber()).toBe(100);
-    expect(await service({ finality: 'finalized' }).svc.safeBlockNumber()).toBe(90);
+    expect(await service({ finality: 'finalized' }).svc.safeBlockNumber()).toBe(
+      90,
+    );
     const fake = chain();
     fake.provider.getBlock.mockResolvedValue(null as never);
-    await expect(service({ finality: 'finalized' }, fake).svc.safeBlockNumber()).rejects.toThrow(
-      'No finalized block reported',
-    );
+    await expect(
+      service({ finality: 'finalized' }, fake).svc.safeBlockNumber(),
+    ).rejects.toThrow('No finalized block reported');
   });
 
   it('caches token decimals per address, case-insensitively, and rejects nonsense', async () => {
@@ -268,12 +363,16 @@ describe('ChainClientService reads', () => {
     const decimals = vi.fn(async () => 6n);
     fake.token.getFunction = () => decimals;
     const { svc } = service({}, fake);
-    expect(await svc.tokenDecimals(TOKEN.toUpperCase().replace('0X', '0x'))).toBe(6);
+    expect(
+      await svc.tokenDecimals(TOKEN.toUpperCase().replace('0X', '0x')),
+    ).toBe(6);
     expect(await svc.tokenDecimals(TOKEN)).toBe(6);
     expect(decimals).toHaveBeenCalledOnce();
 
     decimals.mockResolvedValue(99n);
-    await expect(svc.tokenDecimals('0x' + '4'.repeat(40))).rejects.toThrow('invalid decimals 99');
+    await expect(svc.tokenDecimals('0x' + '4'.repeat(40))).rejects.toThrow(
+      'invalid decimals 99',
+    );
   });
 
   it('times out slow RPC calls with a 503-class error', async () => {
@@ -293,8 +392,12 @@ describe('ChainClientService reads', () => {
 describe('ChainClientService.describe', () => {
   it('prefers the short message, redacts the RPC URL and caps the length', () => {
     const { svc } = service();
-    expect(svc.describe({ shortMessage: 'short', reason: 'r', message: 'm' })).toBe('short');
-    expect(svc.describe({ reason: 'execution reverted' })).toBe('execution reverted');
+    expect(
+      svc.describe({ shortMessage: 'short', reason: 'r', message: 'm' }),
+    ).toBe('short');
+    expect(svc.describe({ reason: 'execution reverted' })).toBe(
+      'execution reverted',
+    );
     expect(svc.describe(new Error(`bad ${RPC}`))).toBe('bad [CHAIN_RPC_URL]');
     expect(svc.describe({ code: 1 })).toBe('{"code":1}');
     expect(svc.describe('plain')).toBe('plain');
@@ -302,7 +405,10 @@ describe('ChainClientService.describe', () => {
   });
 
   it('destroys the provider on shutdown only if one was created', () => {
-    const config = { get: () => settings() } as unknown as ConfigService<never, true>;
+    const config = { get: () => settings() } as unknown as ConfigService<
+      never,
+      true
+    >;
     const svc = new ChainClientService(config, {} as PrismaService);
     expect(() => svc.onModuleDestroy()).not.toThrow();
   });

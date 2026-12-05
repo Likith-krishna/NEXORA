@@ -113,7 +113,11 @@ export class RegistryEventHandlers {
   }
 
   async activated(ctx: LogContext): Promise<HandlerResult> {
-    const commitment = await findLinkedCommitment(this.prisma, this.chain.chainId, ctx);
+    const commitment = await findLinkedCommitment(
+      this.prisma,
+      this.chain.chainId,
+      ctx,
+    );
     if (!commitment) return notLinked(ctx);
     return this.prisma.client.$transaction(async (tx) => {
       await setOnchainStatus(tx, commitment.id, ['REGISTERED'], 'ACTIVE');
@@ -142,7 +146,11 @@ export class RegistryEventHandlers {
   }
 
   async triggered(ctx: LogContext): Promise<HandlerResult> {
-    const commitment = await findLinkedCommitment(this.prisma, this.chain.chainId, ctx);
+    const commitment = await findLinkedCommitment(
+      this.prisma,
+      this.chain.chainId,
+      ctx,
+    );
     if (!commitment) return notLinked(ctx);
     const source = TRIGGER_SOURCES[Number(ctx.event.args.source)] ?? 'Unknown';
     const expiresAt = new Date(Number(ctx.event.args.expiresAt) * 1000);
@@ -152,11 +160,12 @@ export class RegistryEventHandlers {
     const triggerRef = String(ctx.event.args.triggerRef);
     // Each milestone's own deadline, as the registry set it at trigger time.
     const onchainMilestones = (await this.chain.withTimeout(
-      this.chain
-        .registry()
-        .getFunction('milestonesOf')(BigInt(ctx.event.args.commitmentId), {
+      this.chain.registry().getFunction('milestonesOf')(
+        BigInt(ctx.event.args.commitmentId),
+        {
           blockTag: ctx.blockNumber,
-        }),
+        },
+      ),
     )) as { expiresAt: bigint }[];
 
     return this.prisma.client.$transaction(async (tx) => {
@@ -243,7 +252,11 @@ export class RegistryEventHandlers {
     ctx: LogContext,
     to: 'CANCELLED' | 'EXPIRED',
   ): Promise<HandlerResult> {
-    const commitment = await findLinkedCommitment(this.prisma, this.chain.chainId, ctx);
+    const commitment = await findLinkedCommitment(
+      this.prisma,
+      this.chain.chainId,
+      ctx,
+    );
     if (!commitment) return notLinked(ctx);
     const details: string[] = [`On-chain status ${to}`];
 
@@ -313,7 +326,11 @@ export class RegistryEventHandlers {
    * milestone after an earlier release.
    */
   async executed(ctx: LogContext): Promise<HandlerResult> {
-    const commitment = await findLinkedCommitment(this.prisma, this.chain.chainId, ctx);
+    const commitment = await findLinkedCommitment(
+      this.prisma,
+      this.chain.chainId,
+      ctx,
+    );
     if (!commitment) return notLinked(ctx);
     await this.prisma.client.$transaction((tx) =>
       setOnchainStatus(tx, commitment.id, ['TRIGGERED'], 'EXECUTED'),

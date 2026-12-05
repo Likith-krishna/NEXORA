@@ -35,7 +35,11 @@ export class MilestoneEventHandlers {
    * milestone, so a later read never sees it open.
    */
   async milestoneReleased(ctx: LogContext): Promise<HandlerResult> {
-    const commitment = await findLinkedCommitment(this.prisma, this.chain.chainId, ctx);
+    const commitment = await findLinkedCommitment(
+      this.prisma,
+      this.chain.chainId,
+      ctx,
+    );
     if (!commitment) return notLinked(ctx);
     const index = Number(ctx.event.args.milestoneIndex);
     const ref = String(ctx.event.args.executionRef);
@@ -73,7 +77,11 @@ export class MilestoneEventHandlers {
   }
 
   async milestoneExpired(ctx: LogContext): Promise<HandlerResult> {
-    const commitment = await findLinkedCommitment(this.prisma, this.chain.chainId, ctx);
+    const commitment = await findLinkedCommitment(
+      this.prisma,
+      this.chain.chainId,
+      ctx,
+    );
     if (!commitment) return notLinked(ctx);
     const index = Number(ctx.event.args.milestoneIndex);
     const details = [`Milestone ${index} EXPIRED on-chain`];
@@ -112,14 +120,19 @@ export class MilestoneEventHandlers {
 
   /** One milestone's share of a refund: the confirmed REFUND record. */
   async milestoneRefunded(ctx: LogContext): Promise<HandlerResult> {
-    const commitment = await findLinkedCommitment(this.prisma, this.chain.chainId, ctx);
+    const commitment = await findLinkedCommitment(
+      this.prisma,
+      this.chain.chainId,
+      ctx,
+    );
     if (!commitment) return notLinked(ctx);
     const index = Number(ctx.event.args.milestoneIndex);
     const refund = this.refundLog(ctx, commitment);
     if (!refund || !commitment.tokenAddress || !commitment.onchainOwner)
       return {
         outcome: 'REJECTED',
-        detail: 'MilestoneRefunded without a FundsRefunded in the same transaction',
+        detail:
+          'MilestoneRefunded without a FundsRefunded in the same transaction',
         commitmentId: commitment.id,
       };
     const problems = checkTokenAndParty(
@@ -129,7 +142,11 @@ export class MilestoneEventHandlers {
       'refund recipient',
     );
     if (problems)
-      return { outcome: 'REJECTED', detail: problems, commitmentId: commitment.id };
+      return {
+        outcome: 'REJECTED',
+        detail: problems,
+        commitmentId: commitment.id,
+      };
     const decimals = await this.chain.tokenDecimals(commitment.tokenAddress);
     const human = fromBaseUnits(BigInt(ctx.event.args.amount), decimals);
     const { created } = await this.prisma.client.$transaction((tx) =>

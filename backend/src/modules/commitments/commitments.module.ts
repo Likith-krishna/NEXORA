@@ -1,5 +1,8 @@
 import { Module } from '@nestjs/common';
 import { ProjectsModule } from '../projects/projects.module.js';
+import { CommitmentLifecycleService } from './commitment-lifecycle.service.js';
+import { CommitmentQueriesService } from './commitment-queries.service.js';
+import { CommitmentValidationService } from './commitment-validation.service.js';
 import { CommitmentsController } from './commitments.controller.js';
 import { CommitmentsService } from './commitments.service.js';
 
@@ -10,7 +13,12 @@ import { CommitmentsService } from './commitments.service.js';
 @Module({
   imports: [ProjectsModule],
   controllers: [CommitmentsController],
-  providers: [CommitmentsService],
+  providers: [
+    CommitmentsService,
+    CommitmentValidationService,
+    CommitmentLifecycleService,
+    CommitmentQueriesService,
+  ],
   exports: [CommitmentsService],
 })
 export class CommitmentsModule {}

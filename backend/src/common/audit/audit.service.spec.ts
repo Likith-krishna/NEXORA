@@ -25,7 +25,9 @@ describe('AuditService', () => {
 
   it('propagates a failed write so the surrounding transaction rolls back', async () => {
     const tx = {
-      auditLog: { create: vi.fn(async () => Promise.reject(new Error('db down'))) },
+      auditLog: {
+        create: vi.fn(async () => Promise.reject(new Error('db down'))),
+      },
     } as unknown as Db;
     await expect(
       new AuditService({ client: {} } as unknown as PrismaService).record(tx, {

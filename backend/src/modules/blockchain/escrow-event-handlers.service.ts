@@ -36,7 +36,11 @@ export class EscrowEventHandlers {
   ) {}
 
   async deposited(ctx: LogContext): Promise<HandlerResult> {
-    const commitment = await findLinkedCommitment(this.prisma, this.chain.chainId, ctx);
+    const commitment = await findLinkedCommitment(
+      this.prisma,
+      this.chain.chainId,
+      ctx,
+    );
     if (!commitment) return notLinked(ctx);
     const { from, token, amount, heldBalance } = ctx.event.args;
     const problems = checkTokenAndParty(
@@ -119,7 +123,11 @@ export class EscrowEventHandlers {
   }
 
   async escrowFunded(ctx: LogContext): Promise<HandlerResult> {
-    const commitment = await findLinkedCommitment(this.prisma, this.chain.chainId, ctx);
+    const commitment = await findLinkedCommitment(
+      this.prisma,
+      this.chain.chainId,
+      ctx,
+    );
     if (!commitment) return notLinked(ctx);
     const current = await this.prisma.client.commitment.findUniqueOrThrow({
       where: { id: commitment.id },
@@ -136,7 +144,11 @@ export class EscrowEventHandlers {
   }
 
   async fundsReleased(ctx: LogContext): Promise<HandlerResult> {
-    const commitment = await findLinkedCommitment(this.prisma, this.chain.chainId, ctx);
+    const commitment = await findLinkedCommitment(
+      this.prisma,
+      this.chain.chainId,
+      ctx,
+    );
     if (!commitment) return notLinked(ctx);
     const { migrationRef, recipient, token, amount } = ctx.event.args;
     const milestoneIndex = Number(ctx.event.args.milestoneIndex);
@@ -154,7 +166,10 @@ export class EscrowEventHandlers {
       };
     const milestone = await this.prisma.client.milestone.findUnique({
       where: {
-        commitmentId_index: { commitmentId: commitment.id, index: milestoneIndex },
+        commitmentId_index: {
+          commitmentId: commitment.id,
+          index: milestoneIndex,
+        },
       },
     });
     if (!milestone)
@@ -260,7 +275,11 @@ export class EscrowEventHandlers {
   }
 
   async fundsRefunded(ctx: LogContext): Promise<HandlerResult> {
-    const commitment = await findLinkedCommitment(this.prisma, this.chain.chainId, ctx);
+    const commitment = await findLinkedCommitment(
+      this.prisma,
+      this.chain.chainId,
+      ctx,
+    );
     if (!commitment) return notLinked(ctx);
     const { owner, token, amount, reason } = ctx.event.args;
     const problems = checkTokenAndParty(
